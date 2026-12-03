@@ -6,18 +6,20 @@ name a provider and tests can override it with a fake adapter. The adapter is
 built once and reused, so its HTTP connection pool is shared across requests.
 get_embedding_adapter does the same for the embedding model;
 get_embedding_adapter_or_none is its variant for the health check, which must
-answer even when the embedding provider is broken.
+answer even when the embedding provider is broken. get_clio_runner hands the
+Clio route the runner the lifespan started, or None when Clio is off.
 """
 
 import logging
 from typing import Optional
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 
 from app.adapters.base_ai_adapter import BaseAIAdapter
 from app.adapters.base_embedding_adapter import BaseEmbeddingAdapter
 from app.factories.ai_service_factory import AIServiceFactory
 from app.factories.embedding_adapter_factory import EmbeddingAdapterFactory
+from app.services.clio_runner import ClioRunner
 
 
 logger = logging.getLogger(__name__)
@@ -56,3 +58,8 @@ async def get_embedding_adapter_or_none() -> Optional[BaseEmbeddingAdapter]:
     except HTTPException as e:
         logger.error("%s", e.detail)
         return None
+
+
+async def get_clio_runner(request: Request) -> Optional[ClioRunner]:
+    """The Clio runner the lifespan started (app.state.clio), or None when Clio is off."""
+    return getattr(request.app.state, "clio", None)

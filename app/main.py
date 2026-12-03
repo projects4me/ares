@@ -11,46 +11,64 @@ API interface, with support for health checks and issue planning functionality.
 It includes debugpy integration for remote debugging capabilities during development,
 but only when LOG_LEVEL is set to 'debug'.
 
-The application includes four router modules:
+The application includes five router modules:
 - health: Provides health check endpoints for monitoring service status
 - planissue: Provides AI-powered issue planning functionality
 - docs: Provides AI help for the Docs editor (ask, complete, review)
 - embeddings: Turns texts into search vectors with the in-process embedding model
+- clio: Queues the Docs AI requests Gaia accepted for Clio
 
-The lifespan also runs semantic search indexing (app.services.search_sync) when it is configured.
+The lifespan also runs semantic search indexing (app.services.search_sync) and the Clio
+request runner (app.services.clio_runner) when they are configured.
 
 Author:
     Rana Nouman <ranamnouman@gmail.com>
 """
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from app.dependencies import get_embedding_adapter_or_none
+from app.factories.clio_factory import ClioFactory
 from app.factories.search_sync_factory import SearchSyncFactory
-from app.routers import docs, embeddings, health, planissue
+from app.routers import clio, docs, embeddings, health, planissue
 from app.services.ai_call import AIProviderError
 from app.services.embedding_service import EmbeddingUnavailableError
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load the embedding model in the background: the API starts at once and /embeddings answers 503 until it is ready.
-    Semantic search indexing starts once the model is loaded, when it is configured."""
+    Semantic search indexing starts once the model is loaded, and the Clio runner at once, when they are configured."""
     adapter = await get_embedding_adapter_or_none()
     load = asyncio.create_task(adapter.load()) if adapter else None
     search_sync = SearchSyncFactory.create_search_sync(adapter)
     if search_sync:
         search_sync.start(load)
+    clio_runner = ClioFactory.create_clio_runner()
+    if clio_runner:
+        clio_runner.start()
+    app.state.clio = clio_runner
     try:
         yield
     finally:
-        if search_sync:
-            await search_sync.stop()
-        if load and not load.done():
-            load.cancel()
+        app.state.clio = None
+        try:
+            if clio_runner:
+                await clio_runner.stop()
+        except Exception:
+            logger.exception("Could not stop Clio")
+        try:
+            if search_sync:
+                await search_sync.stop()
+        finally:
+            if load and not load.done():
+                load.cancel()
 
 
 # Create FastAPI instance
@@ -74,6 +92,7 @@ app.include_router(health.router)
 app.include_router(planissue.router)
 app.include_router(docs.router)
 app.include_router(embeddings.router)
+app.include_router(clio.router)
 
 
 @app.exception_handler(AIProviderError)

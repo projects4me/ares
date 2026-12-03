@@ -14,7 +14,6 @@ A missing record (404) and a stale hash (409) are results the caller acts on; ot
 failures raise the errors in gaia_errors. A 401 signs in again and retries once.
 """
 
-import os
 import re
 from typing import List, Optional, Union
 from urllib.parse import quote
@@ -22,15 +21,14 @@ from urllib.parse import quote
 import httpx
 
 from app.adapters.gaia_auth import GaiaAuth
-from app.adapters.gaia_errors import GaiaAuthError, GaiaRequestRejected, GaiaUnavailable
+from app.adapters import gaia_transport as transport
+from app.adapters.gaia_errors import GaiaUnavailable
 # The results are defined with the search schemas, so the services need not import this gateway.
 from app.schemas.search import (  # noqa: F401  (re-exported for callers of this gateway)
     EmbeddingStored, PendingPage, PendingRecord, RecordNotFound, SearchState, StaleHash)
 
-API_PREFIX = "/api/v1/"
 PENDING_PATH = "searchpending"
 SEARCH_FIELDS = ("searchSemanticText", "searchDesiredHash", "searchActualHash")
-DEFAULT_TIMEOUT_SECONDS = 10.0
 # A Gaia resource is its lower-case model name, e.g. "issue".
 _RESOURCE = re.compile(r"[a-z][a-z0-9]*")
 
@@ -46,7 +44,7 @@ class GaiaClient:
     def from_env(cls) -> "GaiaClient":
         """A client on its own connection pool, configured from GAIA_URL, GAIA_CLIENT_ID, GAIA_CLIENT_SECRET
         and GAIA_TIMEOUT_SECONDS. Close it with aclose()."""
-        http = httpx.AsyncClient(timeout=_timeout_env())
+        http = httpx.AsyncClient(timeout=transport.timeout_from_env())
         return cls(http, GaiaAuth.from_env(http))
 
     @property
@@ -63,8 +61,8 @@ class GaiaClient:
         response = await self._send("GET", _path(resource, record_id), params={"fields": fields})
         if response.status_code == 404:
             return RecordNotFound(resource, record_id)
-        _raise_for_status(response, "GET", resource)
-        attributes = _attributes(response)
+        transport.raise_for_status(response, "GET", resource)
+        attributes = transport.attributes(response)
         return SearchState(
             id=record_id,
             semantic_text=attributes.get("searchSemanticText"),
@@ -81,10 +79,10 @@ class GaiaClient:
             return RecordNotFound(resource, record_id)
         if response.status_code == 409:
             return StaleHash(resource, record_id, text_hash)
-        _raise_for_status(response, "PATCH", resource)
+        transport.raise_for_status(response, "PATCH", resource)
         # Gaia stored the embedding; an unreadable reply does not undo that.
         try:
-            stored = _attributes(response).get("searchActualHash") or text_hash
+            stored = transport.attributes(response).get("searchActualHash") or text_hash
         except GaiaUnavailable:
             stored = text_hash
         return EmbeddingStored(record_id, stored)
@@ -97,29 +95,11 @@ class GaiaClient:
         if limit is not None:
             params["limit"] = str(limit)
         response = await self._send("GET", PENDING_PATH, params=params)
-        _raise_for_status(response, "GET", PENDING_PATH)
+        transport.raise_for_status(response, "GET", PENDING_PATH)
         return _pending_page(response)
 
     async def _send(self, method: str, path: str, **kwargs) -> httpx.Response:
-        url = self._auth.base_url + API_PREFIX + path
-        token = await self._auth.token()
-        response = await self._request(method, url, token, **kwargs)
-        if response.status_code == 401:
-            # The token expired or was revoked: sign in again once and retry.
-            await self._auth.invalidate(token)
-            token = await self._auth.token()
-            response = await self._request(method, url, token, **kwargs)
-            if response.status_code == 401:
-                # Refused again: drop this token too, so the next call does not start with it.
-                await self._auth.invalidate(token)
-        return response
-
-    async def _request(self, method: str, url: str, token: str, **kwargs) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.api+json"}
-        try:
-            return await self._http.request(method, url, headers=headers, **kwargs)
-        except httpx.HTTPError as e:
-            raise GaiaUnavailable(f"Gaia {method} {_safe_path(url)} failed: {type(e).__name__}") from None
+        return await transport.send(self._http, self._auth, method, path, **kwargs)
 
 
 def _model_name(resource: str) -> str:
@@ -132,33 +112,6 @@ def _path(resource: str, record_id: str) -> str:
     if not record_id:
         raise ValueError("A record id is required")
     return f"{resource}/{quote(record_id, safe='')}"
-
-
-def _safe_path(url: str) -> str:
-    return url.split(API_PREFIX, 1)[-1]
-
-
-def _raise_for_status(response: httpx.Response, method: str, resource: str) -> None:
-    status = response.status_code
-    if status < 400:
-        return
-    message = f"Gaia {method} {resource} returned {status}: {_error_detail(response)}"
-    if status in (401, 403):
-        raise GaiaAuthError(message, status)
-    if status >= 500:
-        raise GaiaUnavailable(message, status)
-    raise GaiaRequestRejected(message, status)
-
-
-def _attributes(response: httpx.Response) -> dict:
-    try:
-        data = response.json().get("data") or {}
-    except (ValueError, AttributeError):
-        # A malformed success reply is a fault on Gaia's side, not a refusal.
-        raise GaiaUnavailable(f"Gaia answered {response.status_code} without a JSON:API document",
-                              response.status_code)
-    attributes = data.get("attributes") if isinstance(data, dict) else None
-    return attributes if isinstance(attributes, dict) else {}
 
 
 def _pending_page(response: httpx.Response) -> PendingPage:
@@ -178,25 +131,3 @@ def _pending_page(response: httpx.Response) -> PendingPage:
                                   response.status_code)
         records.append(PendingRecord(*fields))
     return PendingPage(records, next_cursor or None)
-
-
-def _error_detail(response: httpx.Response) -> str:
-    try:
-        payload = response.json()
-    except ValueError:
-        return "no JSON reply"
-    if isinstance(payload, dict):
-        errors = payload.get("errors")
-        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
-            first = errors[0]
-            return str(first.get("detail") or first.get("title") or first)[:300]
-        return str(payload.get("message") or payload.get("error") or payload)[:300]
-    return str(payload)[:300]
-
-
-def _timeout_env() -> float:
-    try:
-        value = float(os.getenv("GAIA_TIMEOUT_SECONDS") or DEFAULT_TIMEOUT_SECONDS)
-    except ValueError:
-        return DEFAULT_TIMEOUT_SECONDS
-    return value if value > 0 else DEFAULT_TIMEOUT_SECONDS

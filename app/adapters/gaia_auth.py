@@ -1,5 +1,6 @@
 """
-Gaia sign-in for Ares: the OAuth client_credentials grant as the `ares` service client.
+Gaia sign-in for Ares: the OAuth client_credentials grant as the `ares` service client, or
+the agent-delegation grant (Gaia RBAC D-067) for a token acting as one agent.
 
 Configured from env only (a Gaia service client, Gaia D-065/D-066):
 - GAIA_URL: Gaia's base URL, e.g. https://api.local-projects4.me
@@ -12,7 +13,7 @@ import asyncio
 import logging
 import os
 import time
-from typing import Optional
+from typing import Dict, Optional
 
 import httpx
 
@@ -21,21 +22,27 @@ from app.adapters.gaia_errors import GaiaAuthError, GaiaConfigError, GaiaUnavail
 logger = logging.getLogger(__name__)
 
 TOKEN_PATH = "/api/v1/token"
+CLIENT_CREDENTIALS_GRANT = "client_credentials"
+AGENT_DELEGATION_GRANT = "urn:projects4me:params:oauth:grant-type:agent-delegation"
 # Sign in again this long before the token expires, so a request never goes out with a token about to lapse.
 REFRESH_MARGIN_SECONDS = 60
 DEFAULT_LIFETIME_SECONDS = 3600
 
 
 class GaiaAuth:
-    """Owns the ares service token: signs in, caches the token and signs in again before expiry or after a 401."""
+    """Owns one Gaia token: signs in, caches the token and signs in again before expiry or after a 401.
+
+    Without grant_params it is the ares service token (client_credentials); for_agent() gives the
+    token acting as one agent (agent delegation), signed in with the same ares credentials."""
 
     def __init__(self, http: httpx.AsyncClient, base_url: str, client_id: str, client_secret: str,
-                 clock=time.monotonic):
+                 clock=time.monotonic, grant_params: Optional[Dict[str, str]] = None):
         self._http = http
         self._base_url = (base_url or "").rstrip("/")
         self._client_id = client_id or ""
         self._client_secret = client_secret or ""
         self._clock = clock
+        self._grant_params = dict(grant_params or {"grant_type": CLIENT_CREDENTIALS_GRANT})
         self._token: Optional[str] = None
         self._expires_at = 0.0
         self._lock = asyncio.Lock()
@@ -51,6 +58,16 @@ class GaiaAuth:
 
     def __repr__(self) -> str:
         return f"GaiaAuth(base_url={self._base_url!r}, client_id={self._client_id!r})"
+
+    def for_agent(self, agent_id: str, scope: str) -> "GaiaAuth":
+        """The sign-in for a token acting as this agent, limited to scope (Gaia RBAC D-067).
+
+        Gaia grants it only when the ares client holds agent.delegate, may act for the agent (D-073)
+        and the agent's delegationScopes cover scope."""
+        if not agent_id:
+            raise ValueError("An agent id is required")
+        return GaiaAuth(self._http, self._base_url, self._client_id, self._client_secret, self._clock,
+                        {"grant_type": AGENT_DELEGATION_GRANT, "agent_id": agent_id, "scope": scope})
 
     async def token(self) -> str:
         """A valid access token, signing in when there is none or it is about to expire."""
@@ -68,8 +85,7 @@ class GaiaAuth:
     async def _sign_in(self) -> None:
         if not self._base_url or not self._client_id or not self._client_secret:
             raise GaiaConfigError("GAIA_URL, GAIA_CLIENT_ID and GAIA_CLIENT_SECRET must be set to sign in to Gaia")
-        form = {"grant_type": "client_credentials", "client_id": self._client_id,
-                "client_secret": self._client_secret}
+        form = {**self._grant_params, "client_id": self._client_id, "client_secret": self._client_secret}
         try:
             response = await self._http.post(self._base_url + TOKEN_PATH, data=form)
         except httpx.HTTPError as e:
@@ -86,7 +102,9 @@ class GaiaAuth:
         lifetime = _lifetime(payload.get("expires_in"))
         self._token = token
         self._expires_at = self._clock() + max(lifetime - REFRESH_MARGIN_SECONDS, lifetime / 2)
-        logger.info("Signed in to Gaia as %s; the token is valid for %ss", self._client_id, lifetime)
+        agent = self._grant_params.get("agent_id")
+        logger.info("Signed in to Gaia as %s%s; the token is valid for %ss", self._client_id,
+                    f" for agent {agent}" if agent else "", lifetime)
 
 
 def _lifetime(expires_in) -> float:
