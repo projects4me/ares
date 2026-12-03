@@ -1,0 +1,117 @@
+"""POST /clio/requests: 202 once queued, 422 for an invalid body, 503 when Clio is off or full."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.dependencies import get_clio_runner
+from app.factories.clio_factory import ClioFactory
+from app.main import app
+from app.services.clio_runner import Submitted
+
+BODY = {"requestId": "req-1", "docId": "doc-1", "projectId": "proj-1", "kind": "ask",
+        "prompt": "Summarise the risks section", "agentId": "agent-clio", "actedFor": "user-1"}
+
+
+class FakeRunner:
+    def __init__(self, answer=Submitted.QUEUED):
+        self.answer = answer
+        self.submitted = []
+
+    def submit(self, request):
+        self.submitted.append(request)
+        return self.answer
+
+
+@pytest.fixture
+def runner():
+    return FakeRunner()
+
+
+@pytest.fixture
+def clio(runner):
+    app.dependency_overrides[get_clio_runner] = lambda: runner
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def test_queues_the_request_and_answers_202_without_content(clio, runner):
+    response = clio.post("/clio/requests", json=BODY)
+    assert response.status_code == 202
+    assert response.content == b""
+    assert [r.requestId for r in runner.submitted] == ["req-1"]
+    assert runner.submitted[0].kind == "ask" and runner.submitted[0].agentId == "agent-clio"
+
+
+def test_a_request_already_queued_is_accepted_again(clio, runner):
+    runner.answer = Submitted.ALREADY_QUEUED
+    assert clio.post("/clio/requests", json=BODY).status_code == 202
+
+
+@pytest.mark.parametrize("change", [
+    {"kind": "complete"},
+    {"prompt": "   "},
+    {"prompt": "x" * 20001},
+    {"requestId": ""},
+    {"agentId": None},
+    {"unexpected": "field"},
+])
+def test_an_invalid_body_is_422_and_not_queued(clio, runner, change):
+    response = clio.post("/clio/requests", json={**BODY, **change})
+    assert response.status_code == 422
+    assert runner.submitted == []
+
+
+@pytest.mark.parametrize("missing", ["requestId", "docId", "projectId", "kind", "prompt", "agentId", "actedFor"])
+def test_a_missing_field_is_422(clio, runner, missing):
+    body = {k: v for k, v in BODY.items() if k != missing}
+    assert clio.post("/clio/requests", json=body).status_code == 422
+    assert runner.submitted == []
+
+
+def test_review_is_a_kind(clio, runner):
+    assert clio.post("/clio/requests", json={**BODY, "kind": "review"}).status_code == 202
+
+
+def test_clio_off_is_503():
+    app.dependency_overrides[get_clio_runner] = lambda: None
+    try:
+        response = TestClient(app).post("/clio/requests", json=BODY)
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Clio is off"}
+
+
+@pytest.mark.parametrize("answer, detail", [
+    (Submitted.NOT_RUNNING, "Clio is off"),
+    (Submitted.FULL, "Clio is busy; too many requests are waiting"),
+])
+def test_a_stopped_or_full_runner_is_503(clio, runner, answer, detail):
+    runner.answer = answer
+    response = clio.post("/clio/requests", json=BODY)
+    assert response.status_code == 503
+    assert response.json() == {"detail": detail}
+
+
+def test_without_a_pipeline_clio_is_off(monkeypatch):
+    for name in ("GAIA_URL", "GAIA_CLIENT_ID", "GAIA_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "set")
+    assert ClioFactory.create_clio_runner() is None
+
+
+def test_without_gaia_settings_clio_is_off(monkeypatch):
+    monkeypatch.delenv("GAIA_CLIENT_SECRET", raising=False)
+    assert ClioFactory.create_clio_runner(object()) is None
+
+
+def test_with_a_pipeline_and_gaia_settings_clio_has_a_runner(monkeypatch):
+    for name in ("GAIA_URL", "GAIA_CLIENT_ID", "GAIA_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "set")
+    runner = ClioFactory.create_clio_runner(object())
+    assert runner is not None and not runner.running
+
+
+def test_the_request_repr_never_holds_the_prompt(clio, runner):
+    clio.post("/clio/requests", json=BODY)
+    request = runner.submitted[0]
+    assert "Summarise" not in repr(request) and "Summarise" not in str(request)
