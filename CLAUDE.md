@@ -1,7 +1,7 @@
 # Ares — Projects4Me AI service (Python 3.11, FastAPI, Anthropic SDK)
 
 ## Run
-- Run command and test approach: workspace skills `p4m-stack` and `run-tests` (no tests yet; never call the real API in tests).
+- Run command and test approach: workspace skills `p4m-stack` and `run-tests` (never call the real API in tests). The Clio collab simulation tests need a Hermes checkout: see README.md, "Collab simulation tests (Clio)" (`COLLAB_SIM_DIR`).
 
 ## Architecture
 - `routers/planissue.py` (`POST /planissue/`, prompts) -> `services/planissue_service.py` -> `factories/ai_service_factory.py` -> `adapters/anthropic_adapter.py`.

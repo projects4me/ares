@@ -1,0 +1,28 @@
+# Ares
+
+Projects4Me AI service (FastAPI). House rules and architecture: `CLAUDE.md`.
+
+## Tests
+
+`pytest` runs the suite (see the workspace skill `run-tests`). No test calls a live model.
+
+### Collab simulation tests (Clio)
+
+`tests/test_clio_collab_simulation.py` runs Clio's Ask and Review for real against the collab server as the
+Hermes simulation harness serves it (`npm run sim:serve`, hermes `collab/docs/sim-serve.md`), with scripted people
+typing while Clio works, a fake streaming model and a fake Docassist reporter. They are **skipped unless
+`COLLAB_SIM_DIR` is set**, so the default run and Ares CI do not need Node or Hermes.
+
+1. In a Hermes checkout that has the harness (`collab/scripts/sim-serve.js`), install the collab server's
+   dependencies: `cd <hermes>/collab && npm install`.
+2. Run the tests with `COLLAB_SIM_DIR` set to that `collab` folder (needs `npm` on `PATH`):
+
+   ```
+   COLLAB_SIM_DIR=/path/to/hermes/collab python -m pytest tests/test_clio_collab_simulation.py
+   ```
+
+   Without it, the run reports the module as skipped with that reason.
+
+Each scenario starts its own harness process on a free loopback port (about two seconds each) and checks the final
+doc the harness prints plus what was reported to the Docassist row (status, reason, usage). Prompts, tokens and doc
+content are never logged. Support code (harness process, connector, fake model and reporter): `tests/collab_sim.py`.
