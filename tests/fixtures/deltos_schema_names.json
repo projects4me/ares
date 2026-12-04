@@ -1,0 +1,6 @@
+{
+  "source": "deltos/src/schema.js, block-id.js (StarterKit + Underline + Link)",
+  "nodes": ["paragraph", "heading", "bulletList", "orderedList", "listItem", "blockquote", "codeBlock", "text"],
+  "marks": ["bold", "italic", "underline", "strike", "code", "link"],
+  "neverEmitted": ["proposedBlock", "suggestionInsert", "suggestionDelete"]
+}
