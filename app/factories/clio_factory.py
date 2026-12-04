@@ -2,24 +2,30 @@
 Builds the Clio request runner from env, or None when Clio is off.
 
 Clio is off (logged; POST /clio/requests answers 503 and Gaia marks the request failed)
-when there is no pipeline to run requests with, or GAIA_URL, GAIA_CLIENT_ID or
-GAIA_CLIENT_SECRET is not set. The gate and writer pipeline (Clio D-004) is built in its
-own issue; until then Clio stays off rather than accept requests it can't answer.
+when there is no pipeline to run requests with (a given one, else the collab session pipeline,
+which needs COLLAB_URL), or GAIA_URL, GAIA_CLIENT_ID or GAIA_CLIENT_SECRET is not set. The
+handlers of the request kinds are plugged into the pipeline in their own issues; until then
+a request of a kind without one fails with not_supported.
 
 Env:
 - CLIO_QUEUE_SIZE: accepted requests that may wait to run (default 100)
 - CLIO_CONCURRENCY: requests run at once (default 2)
+- COLLAB_URL: the collab server; Clio is off without it (the run settings are in services.clio_settings)
 """
 
+import asyncio
 import functools
 import logging
 import os
-from typing import Optional
+from typing import Mapping, Optional
 
+from app.adapters.collab_intents import CollabIntentsClient
 from app.adapters.gaia_docassist import GaiaDocassistClient
-from app.services.clio_ports import ClioPipeline
+from app.services.clio_ports import ClioHandler, ClioPipeline
 from app.services.clio_run_service import report_dropped, run_request
 from app.services.clio_runner import ClioRunner
+from app.services.clio_session_pipeline import CollabClioPipeline
+from app.services.clio_settings import settings_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -32,20 +38,33 @@ class ClioFactory:
     """Wires the pipeline, the Docassist gateway and the queue into one ClioRunner."""
 
     @classmethod
-    def create_clio_runner(cls, pipeline: Optional[ClioPipeline] = None) -> Optional[ClioRunner]:
-        if pipeline is None:
-            logger.warning("Clio is off: there is no Clio pipeline")
-            return None
+    def create_clio_runner(cls, pipeline: Optional[ClioPipeline] = None,
+                           handlers: Optional[Mapping[str, ClioHandler]] = None) -> Optional[ClioRunner]:
         missing = [name for name in REQUIRED_ENV if not os.getenv(name)]
         if missing:
             logger.warning("Clio is off: %s not set", ", ".join(missing))
             return None
+        if pipeline is None and not os.getenv("COLLAB_URL"):
+            logger.warning("Clio is off: COLLAB_URL not set")
+            return None
         docassist = GaiaDocassistClient.from_env()
+        close = docassist.aclose
+        if pipeline is None:
+            collab = CollabIntentsClient.from_env(docassist.agent_token)
+            pipeline = CollabClioPipeline(collab, handlers or {}, settings_from_env())
+            close = functools.partial(_close_all, collab.aclose, docassist.aclose)
         return ClioRunner(functools.partial(run_request, pipeline, docassist),
                           max_size=_positive_int_env("CLIO_QUEUE_SIZE", DEFAULT_QUEUE_SIZE),
                           concurrency=_positive_int_env("CLIO_CONCURRENCY", DEFAULT_CONCURRENCY),
                           on_dropped=functools.partial(report_dropped, docassist),
-                          close=docassist.aclose)
+                          close=close)
+
+
+async def _close_all(*closers) -> None:
+    results = await asyncio.gather(*(closer() for closer in closers), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
 
 def _positive_int_env(name: str, default: int) -> int:
