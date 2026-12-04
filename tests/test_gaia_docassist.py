@@ -156,3 +156,23 @@ def test_agent_token_is_the_delegated_token_shared_with_report(gaia, client):
     [form] = gaia.token_forms()
     assert form["grant_type"] == [AGENT_DELEGATION_GRANT] and form["agent_id"] == ["agent-clio"]
     assert form["scope"] == [DELEGATION_SCOPE]
+
+
+def test_doc_title_reads_the_doc_as_the_agent(client, gaia):
+    gaia.responses = [(200, {"data": {"type": "doc", "id": "d1", "attributes": {"title": "Plan"}}})]
+    assert run(client.doc_title("d1", "agent-1")) == "Plan"
+    request = gaia.api_requests()[0]
+    assert (request.method, request.url.path) == ("GET", "/api/v1/doc/d1")
+    assert request.headers["authorization"] == "Bearer agent-token-1"
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_doc_title_is_empty_when_refused(client, gaia, status):
+    gaia.responses = [(status, {"errors": []})]
+    assert run(client.doc_title("d1", "agent-1")) == ""
+
+
+def test_doc_title_raises_on_a_gaia_failure(client, gaia):
+    gaia.responses = [(500, {"errors": []})]
+    with pytest.raises(GaiaUnavailable):
+        run(client.doc_title("d1", "agent-1"))

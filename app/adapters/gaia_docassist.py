@@ -7,6 +7,8 @@ its Docassist row, as the agent the request names.
   agent's token from the agent-delegation grant (Gaia RBAC D-067), limited to
   DELEGATION_SCOPE. Gaia accepts it from the row's agent only and only moving forward.
 
+- doc_title(doc_id, agent_id): GET doc/<id> as the agent, for the Ask prompt's context.
+
 - agent_token(agent_id): the same agent's token, for the collab server's intent `hello`
   (adapters.collab_intents), so Clio signs in once per agent.
 
@@ -58,6 +60,18 @@ class GaiaDocassistClient:
             return ReportRefused(request_id, response.status_code)
         transport.raise_for_status(response, "PATCH", RESOURCE)
         return ReportStored(request_id)
+
+    async def doc_title(self, doc_id: str, agent_id: str) -> str:
+        """The doc's title as the agent (GET doc/<id>); empty when Gaia refuses or has no such doc."""
+        if not doc_id:
+            raise ValueError("A doc id is required")
+        response = await transport.send(self._http, self._agent_auth(agent_id), "GET",
+                                        f"doc/{quote(doc_id, safe='')}")
+        if response.status_code in (401, 403, 404):
+            return ""
+        transport.raise_for_status(response, "GET", "doc")
+        title = transport.attributes(response).get("title")
+        return title if isinstance(title, str) else ""
 
     async def agent_token(self, agent_id: str) -> str:
         """The agent's delegated token (DELEGATION_SCOPE), cached per agent until it expires."""
