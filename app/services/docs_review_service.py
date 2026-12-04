@@ -17,7 +17,7 @@ from app.services.model_output import strip_code_fence
 MAX_FINDINGS = 20
 
 
-def _parse_findings(reply: str) -> List[Any]:
+def parse_findings(reply: str) -> List[Any]:
     text = strip_code_fence(reply).strip()
     start, end = text.find("{"), text.rfind("}")
     try:
@@ -58,4 +58,4 @@ async def review(adapter: BaseAIAdapter, request: ReviewRequest) -> ReviewRespon
         docs_prompts.REVIEW_SYSTEM,
         docs_prompts.review_message(request.title, request.text),
     )
-    return ReviewResponse(findings=keep_valid_findings(_parse_findings(reply), request.text))
+    return ReviewResponse(findings=keep_valid_findings(parse_findings(reply), request.text))
