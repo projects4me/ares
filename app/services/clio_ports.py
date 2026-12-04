@@ -55,3 +55,9 @@ class ModelConfigSource(Protocol):
     """Reads an agent's `modelConfig` (Clio D-001); None when it has none or can't be read."""
 
     async def model_config(self, agent_id: str) -> Optional[Any]: ...
+
+
+class DocTitleSource(Protocol):
+    """Reads a doc's title as the request's agent (adapters.gaia_docassist.GaiaDocassistClient); empty when refused."""
+
+    async def doc_title(self, doc_id: str, agent_id: str) -> str: ...

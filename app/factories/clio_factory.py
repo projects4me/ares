@@ -4,7 +4,7 @@ Builds the Clio request runner from env, or None when Clio is off.
 Clio is off (logged; POST /clio/requests answers 503 and Gaia marks the request failed)
 when there is no pipeline to run requests with (a given one, else the collab session pipeline,
 which needs COLLAB_URL), or GAIA_URL, GAIA_CLIENT_ID or GAIA_CLIENT_SECRET is not set. The
-handlers of the request kinds are plugged into the pipeline in their own issues; until then
+handlers of the request kinds are plugged into the pipeline (ask here; review in its own issue);
 a request of a kind without one fails with not_supported.
 
 Env:
@@ -21,6 +21,8 @@ from typing import Mapping, Optional
 
 from app.adapters.collab_intents import CollabIntentsClient
 from app.adapters.gaia_docassist import GaiaDocassistClient
+from app.factories.ai_service_factory import AIServiceFactory
+from app.services.clio_ask_handler import ClioAskHandler
 from app.services.clio_ports import ClioHandler, ClioPipeline
 from app.services.clio_run_service import report_dropped, run_request
 from app.services.clio_runner import ClioRunner
@@ -51,13 +53,23 @@ class ClioFactory:
         close = docassist.aclose
         if pipeline is None:
             collab = CollabIntentsClient.from_env(docassist.agent_token)
-            pipeline = CollabClioPipeline(collab, handlers or {}, settings_from_env())
+            pipeline = CollabClioPipeline(collab, handlers if handlers is not None else _default_handlers(docassist),
+                                      settings_from_env())
             close = functools.partial(_close_all, collab.aclose, docassist.aclose)
         return ClioRunner(functools.partial(run_request, pipeline, docassist),
                           max_size=_positive_int_env("CLIO_QUEUE_SIZE", DEFAULT_QUEUE_SIZE),
                           concurrency=_positive_int_env("CLIO_CONCURRENCY", DEFAULT_CONCURRENCY),
                           on_dropped=functools.partial(report_dropped, docassist),
                           close=close)
+
+
+def _default_handlers(docassist: GaiaDocassistClient) -> Mapping[str, ClioHandler]:
+    try:
+        adapter = AIServiceFactory.create_ai_service()
+    except Exception as e:
+        logger.warning("Clio ask is off: no AI adapter (%s)", type(e).__name__)
+        return {}
+    return {"ask": ClioAskHandler(adapter, docassist)}
 
 
 async def _close_all(*closers) -> None:
