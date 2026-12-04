@@ -4,7 +4,7 @@ Builds the Clio request runner from env, or None when Clio is off.
 Clio is off (logged; POST /clio/requests answers 503 and Gaia marks the request failed)
 when there is no pipeline to run requests with (a given one, else the collab session pipeline,
 which needs COLLAB_URL), or GAIA_URL, GAIA_CLIENT_ID or GAIA_CLIENT_SECRET is not set. The
-handlers of the request kinds are plugged into the pipeline (ask here; review in its own issue);
+handlers of the request kinds are plugged into the pipeline (ask and review);
 a request of a kind without one fails with not_supported.
 
 Env:
@@ -23,6 +23,7 @@ from app.adapters.collab_intents import CollabIntentsClient
 from app.adapters.gaia_docassist import GaiaDocassistClient
 from app.factories.ai_service_factory import AIServiceFactory
 from app.services.clio_ask_handler import ClioAskHandler
+from app.services.clio_review_handler import ClioReviewHandler
 from app.services.clio_ports import ClioHandler, ClioPipeline
 from app.services.clio_run_service import report_dropped, run_request
 from app.services.clio_runner import ClioRunner
@@ -67,9 +68,9 @@ def _default_handlers(docassist: GaiaDocassistClient) -> Mapping[str, ClioHandle
     try:
         adapter = AIServiceFactory.create_ai_service()
     except Exception as e:
-        logger.warning("Clio ask is off: no AI adapter (%s)", type(e).__name__)
+        logger.warning("Clio ask and review are off: no AI adapter (%s)", type(e).__name__)
         return {}
-    return {"ask": ClioAskHandler(adapter, docassist)}
+    return {"ask": ClioAskHandler(adapter, docassist), "review": ClioReviewHandler(adapter, docassist)}
 
 
 async def _close_all(*closers) -> None:

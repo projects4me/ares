@@ -23,6 +23,7 @@ from app.services import docs_prompts
 from app.services.clio_ask_context import AskContext, ContextLimits, SelectionGone, build_context, consecutive_siblings
 from app.services.clio_endings import DOC_BUSY
 from app.services.clio_ports import ClioPipelineError, DocTitleSource
+from app.services.clio_title import read_title
 from app.services.clio_work import ClioWork
 from app.services.prosemirror_html import html_to_nodes
 
@@ -46,19 +47,12 @@ class ClioAskHandler:
         self._limits = limits or ContextLimits.from_env()
 
     async def handle(self, work: ClioWork) -> None:
-        title = await self._title(work)
+        title = await read_title(self._titles, work)
         for _ in range(2):
             if await self._attempt(work, title) != _LEASE_ENDED:
                 return
             logger.info("Clio request %s: the stream's lease ended", work.request.requestId)
         raise ClioPipelineError(DOC_BUSY)
-
-    async def _title(self, work: ClioWork) -> str:
-        try:
-            return await self._titles.doc_title(work.request.docId, work.request.agentId) or ""
-        except Exception as e:
-            logger.info("Clio request %s: no doc title (%s)", work.request.requestId, type(e).__name__)
-            return ""
 
     async def _attempt(self, work: ClioWork, title: str) -> str:
         stream_id = uuid.uuid4().hex
