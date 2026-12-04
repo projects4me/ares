@@ -7,6 +7,9 @@ its Docassist row, as the agent the request names.
   agent's token from the agent-delegation grant (Gaia RBAC D-067), limited to
   DELEGATION_SCOPE. Gaia accepts it from the row's agent only and only moving forward.
 
+- agent_token(agent_id): the same agent's token, for the collab server's intent `hello`
+  (adapters.collab_intents), so Clio signs in once per agent.
+
 A missing row (404) and a status Gaia won't move to (409) come back as ReportRefused;
 other failures raise the errors in gaia_errors. A 401 gets a fresh agent token and retries
 once. The agent's sign-in is kept per agent, so its token is reused until it expires.
@@ -55,6 +58,10 @@ class GaiaDocassistClient:
             return ReportRefused(request_id, response.status_code)
         transport.raise_for_status(response, "PATCH", RESOURCE)
         return ReportStored(request_id)
+
+    async def agent_token(self, agent_id: str) -> str:
+        """The agent's delegated token (DELEGATION_SCOPE), cached per agent until it expires."""
+        return await self._agent_auth(agent_id).token()
 
     def _agent_auth(self, agent_id: str) -> GaiaAuth:
         auth = self._agents.get(agent_id)

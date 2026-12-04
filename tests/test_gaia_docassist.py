@@ -146,3 +146,13 @@ def test_the_agent_token_is_never_logged(gaia, client, caplog):
         run(client.report("req-1", "agent-clio", DONE))
     assert "agent-token-1" not in caplog.text
     assert "Signed in to Gaia as ares-client for agent agent-clio" in caplog.text
+
+
+def test_agent_token_is_the_delegated_token_shared_with_report(gaia, client):
+    gaia.responses.append((200, {"data": {}}))
+    assert run(client.agent_token("agent-clio")) == "agent-token-1"
+    run(client.report("req-1", "agent-clio", DocassistReport(DocassistStatus.RUNNING)))
+    assert gaia.tokens_issued == 1
+    [form] = gaia.token_forms()
+    assert form["grant_type"] == [AGENT_DELEGATION_GRANT] and form["agent_id"] == ["agent-clio"]
+    assert form["scope"] == [DELEGATION_SCOPE]
