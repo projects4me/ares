@@ -14,13 +14,16 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 ID_MAX = 64
 PROMPT_MAX = 20000
 REASON_MAX = 500
+BLOCK_IDS_MAX = 50
 
 RecordId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ID_MAX)]
+
+BlockId = Annotated[str, StringConstraints(pattern=r"^[0-9a-z]{12}$")]
 
 
 class ClioRequest(BaseModel):
@@ -35,11 +38,18 @@ class ClioRequest(BaseModel):
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PROMPT_MAX)]
     agentId: RecordId
     actedFor: RecordId
+    blockIds: Optional[Annotated[list[BlockId], Field(max_length=BLOCK_IDS_MAX)]] = None
+
+    @model_validator(mode="after")
+    def _selection_only_on_ask(self):
+        if self.blockIds and self.kind == "review":
+            raise ValueError("blockIds is only accepted on kind ask")
+        return self
 
     def __repr__(self) -> str:
         # Never the prompt: it is the person's text.
         return (f"ClioRequest(requestId={self.requestId!r}, docId={self.docId!r}, kind={self.kind!r}, "
-                f"agentId={self.agentId!r})")
+                f"agentId={self.agentId!r}, blockIds={len(self.blockIds or [])})")
 
     __str__ = __repr__
 

@@ -115,3 +115,50 @@ def test_the_request_repr_never_holds_the_prompt(clio, runner):
     clio.post("/clio/requests", json=BODY)
     request = runner.submitted[0]
     assert "Summarise" not in repr(request) and "Summarise" not in str(request)
+
+
+def test_block_ids_are_optional_and_reach_the_runner(clio, runner):
+    ids = ["abc123def456", "zz9900aa11bb"]
+    assert clio.post("/clio/requests", json={**BODY, "blockIds": ids}).status_code == 202
+    assert runner.submitted[0].blockIds == ids
+
+
+def test_block_ids_missing_is_none(clio, runner):
+    clio.post("/clio/requests", json=BODY)
+    assert runner.submitted[0].blockIds is None
+
+
+def test_fifty_block_ids_are_accepted(clio, runner):
+    assert clio.post("/clio/requests", json={**BODY, "blockIds": ["abc123def456"] * 50}).status_code == 202
+
+
+@pytest.mark.parametrize("block_ids", [
+    ["abc123def456"] * 51,
+    ["short"],
+    ["ABC123DEF456"],
+    ["abc123def4567"],
+    ["abc123def45-"],
+    [None],
+    "abc123def456",
+])
+def test_invalid_block_ids_are_422(clio, runner, block_ids):
+    assert clio.post("/clio/requests", json={**BODY, "blockIds": block_ids}).status_code == 422
+    assert runner.submitted == []
+
+
+def test_block_ids_on_review_are_422(clio, runner):
+    response = clio.post("/clio/requests", json={**BODY, "kind": "review", "blockIds": ["abc123def456"]})
+    assert response.status_code == 422
+    assert runner.submitted == []
+
+
+@pytest.mark.parametrize("block_ids", [[], None])
+def test_empty_or_null_block_ids_on_review_are_accepted(clio, runner, block_ids):
+    response = clio.post("/clio/requests", json={**BODY, "kind": "review", "blockIds": block_ids})
+    assert response.status_code == 202
+
+
+def test_the_request_repr_shows_only_the_block_count(clio, runner):
+    clio.post("/clio/requests", json={**BODY, "blockIds": ["abc123def456"]})
+    text = repr(runner.submitted[0])
+    assert "blockIds=1" in text and "abc123def456" not in text
