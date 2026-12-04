@@ -1,7 +1,7 @@
 import anthropic
 import os
-from typing import Dict, Any
-from .base_ai_adapter import BaseAIAdapter
+from typing import Dict, Any, AsyncIterator, Union
+from .base_ai_adapter import BaseAIAdapter, StreamResult
 
 
 DEFAULT_MAX_TOKENS = 10000
@@ -89,6 +89,34 @@ class AnthropicAdapter(BaseAIAdapter):
                 "error": f"Authentication error: {str(e)}"
             }
     
+    def _request(self, message, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        """The messages.create/stream arguments for a call, with the env defaults filled in."""
+        model = kwargs.get("model") or os.getenv("ARES_DEFAULT_MODEL") or "claude-sonnet-4-20250514"
+        max_tokens = kwargs.get("max_tokens")
+        if max_tokens is None:
+            max_tokens = _default_max_tokens()
+        request = {"model": model, "max_tokens": max_tokens, "messages": message}
+        if kwargs.get("system"):
+            request["system"] = kwargs["system"]
+        return request
+
+    async def chat_stream(self, messages, **kwargs) -> AsyncIterator[Union[str, StreamResult]]:
+        """Stream Claude's reply as text deltas, then one StreamResult with the usage.
+
+        Provider errors propagate. Leaving the iterator early (cancel or aclose)
+        exits the stream context, which closes the provider stream.
+        """
+        async with self.client.messages.stream(**self._request(messages, kwargs)) as stream:
+            async for delta in stream.text_stream:
+                yield delta
+            final = await stream.get_final_message()
+        usage = getattr(final, "usage", None)
+        yield StreamResult(
+            input_tokens=getattr(usage, "input_tokens", None),
+            output_tokens=getattr(usage, "output_tokens", None),
+            stop_reason=getattr(final, "stop_reason", None),
+        )
+
     async def chat(self, message: str, **kwargs) -> Dict[str, Any]:
         """
         Send a chat message to Claude and return the response.
@@ -118,14 +146,8 @@ class AnthropicAdapter(BaseAIAdapter):
             Exception: If the API call fails or credentials are invalid
         """
         try:
-            # Extract parameters with defaults
-            model = kwargs.get("model") or os.getenv("ARES_DEFAULT_MODEL") or "claude-sonnet-4-20250514"
-            max_tokens = kwargs.get("max_tokens")
-            if max_tokens is None:
-                max_tokens = _default_max_tokens()
-            request = {"model": model, "max_tokens": max_tokens, "messages": message}
-            if kwargs.get("system"):
-                request["system"] = kwargs["system"]
+            request = self._request(message, kwargs)
+            model = request["model"]
 
             response = await self.client.messages.create(**request)
 
@@ -135,6 +157,7 @@ class AnthropicAdapter(BaseAIAdapter):
                 "provider": self.get_provider_name(),
                 "model": model,
                 "stop_reason": getattr(response, "stop_reason", None),
+                "input_tokens": getattr(getattr(response, "usage", None), "input_tokens", None),
                 "tokens_used": response.usage.output_tokens if hasattr(response, 'usage') else None
             }
             

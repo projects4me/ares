@@ -1,5 +1,15 @@
 from abc import ABC, abstractmethod
-from typing import Dict, Any
+from dataclasses import dataclass
+from typing import Any, AsyncIterator, Dict, List, Optional, Union
+
+
+@dataclass(frozen=True)
+class StreamResult:
+    """How a streamed reply ended; the last item chat_stream yields."""
+    input_tokens: Optional[int]
+    output_tokens: Optional[int]
+    stop_reason: Optional[str]  # "max_tokens" when the reply was cut off by the token limit
+
 
 class BaseAIAdapter(ABC):
     """
@@ -52,6 +62,20 @@ class BaseAIAdapter(ABC):
         """
         pass
     
+    async def chat_stream(self, messages: List[Dict[str, Any]], **kwargs) -> AsyncIterator[Union[str, StreamResult]]:
+        """
+        Stream a reply as text deltas, ending with one StreamResult.
+
+        Not abstract: adapters without streaming keep working for chat. Failures
+        are raised, not returned. Closing the iterator closes the provider stream.
+
+        Args:
+            messages: The conversation, as chat takes it
+            **kwargs: model, max_tokens and system, as for chat
+        """
+        raise NotImplementedError(f"{self.get_provider_name()} does not support streaming")
+        yield  # makes this an async generator
+
     @abstractmethod
     def get_provider_name(self) -> str:
         """
