@@ -21,8 +21,11 @@ from typing import Mapping, Optional
 
 from app.adapters.collab_intents import CollabIntentsClient
 from app.adapters.gaia_docassist import GaiaDocassistClient
+from app.adapters.mnemosyne_client import MnemosyneClient
 from app.factories.ai_service_factory import AIServiceFactory
 from app.services.clio_ask_handler import ClioAskHandler
+from app.services.clio_evidence_counter import CountingEvidenceSink
+from app.services.clio_grounding import ClioGrounding, GroundingLimits
 from app.services.clio_review_handler import ClioReviewHandler
 from app.services.clio_ports import ClioHandler, ClioPipeline
 from app.services.clio_run_service import report_dropped, run_request
@@ -54,9 +57,13 @@ class ClioFactory:
         close = docassist.aclose
         if pipeline is None:
             collab = CollabIntentsClient.from_env(docassist.agent_token)
-            pipeline = CollabClioPipeline(collab, handlers if handlers is not None else _default_handlers(docassist),
-                                      settings_from_env())
-            close = functools.partial(_close_all, collab.aclose, docassist.aclose)
+            closers = [collab.aclose, docassist.aclose]
+            if handlers is None:
+                mnemosyne = MnemosyneClient.from_env(docassist.agent_token)
+                closers.append(mnemosyne.aclose)
+                handlers = _default_handlers(docassist, mnemosyne)
+            pipeline = CollabClioPipeline(collab, handlers, settings_from_env())
+            close = functools.partial(_close_all, *closers)
         return ClioRunner(functools.partial(run_request, pipeline, docassist),
                           max_size=_positive_int_env("CLIO_QUEUE_SIZE", DEFAULT_QUEUE_SIZE),
                           concurrency=_positive_int_env("CLIO_CONCURRENCY", DEFAULT_CONCURRENCY),
@@ -64,13 +71,14 @@ class ClioFactory:
                           close=close)
 
 
-def _default_handlers(docassist: GaiaDocassistClient) -> Mapping[str, ClioHandler]:
+def _default_handlers(docassist: GaiaDocassistClient, mnemosyne: MnemosyneClient) -> Mapping[str, ClioHandler]:
     try:
         adapter = AIServiceFactory.create_ai_service()
     except Exception as e:
         logger.warning("Clio ask and review are off: no AI adapter (%s)", type(e).__name__)
         return {}
-    return {"ask": ClioAskHandler(adapter, docassist), "review": ClioReviewHandler(adapter, docassist)}
+    grounding = ClioGrounding(mnemosyne, adapter, CountingEvidenceSink(), GroundingLimits.from_env())
+    return {"ask": ClioAskHandler(adapter, docassist, grounding=grounding), "review": ClioReviewHandler(adapter, docassist)}
 
 
 async def _close_all(*closers) -> None:
