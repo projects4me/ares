@@ -35,10 +35,16 @@ class ClioRequest(BaseModel):
     docId: RecordId
     projectId: RecordId
     kind: Literal["ask", "review"]
-    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PROMPT_MAX)]
+    prompt: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PROMPT_MAX)]] = None
     agentId: RecordId
     actedFor: RecordId
     blockIds: Optional[Annotated[list[BlockId], Field(max_length=BLOCK_IDS_MAX)]] = None
+
+    @model_validator(mode="after")
+    def _prompt_required_on_ask(self):
+        if self.kind == "ask" and self.prompt is None:
+            raise ValueError("prompt is required on kind ask")
+        return self
 
     @model_validator(mode="after")
     def _selection_only_on_ask(self):
