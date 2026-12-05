@@ -27,8 +27,10 @@ from app.adapters.gaia_auth import GaiaAuth
 from app.schemas.clio import DocassistReport, ReportRefused, ReportStored
 
 RESOURCE = "docassist"
-# What Clio needs as the agent: read the doc and the request, and update the request.
-DELEGATION_SCOPE = "doc.get docassist.get docassist.update"
+# What Clio needs as the agent: read the doc and the request, and update the request. user.get is for
+# collab's agent hello, which reads /user/me with this token to learn the agent user's id; without it
+# Gaia answers 403 and collab refuses the hello.
+DELEGATION_SCOPE = "doc.get docassist.get docassist.update user.get"
 
 
 class GaiaDocassistClient:
