@@ -7,7 +7,7 @@ A kind without a handler fails with not_supported.
 Per request: open a session as the request's agent (the connector waits for the snapshot), run the handler
 for the kind, then stop the session. A run ends as
 - done;
-- failed with a short reason: doc_busy, no_writer, doc_locked, access_lost, protocol, model_error
+- failed with a short reason: doc_busy, no_writer, doc_locked, access_lost, protocol, model_error, model_not_found
   (clio_endings maps each error code and `stopped` reason of the contract §1.9);
 - stopped: the runner cancelled the task, or the server sent `stopped` (request_closed, cancelled).
 Every ending reports what the model calls spent. Tokens, prompts and doc content are never logged.
@@ -109,8 +109,9 @@ class CollabClioPipeline(ClioPipeline):
             except ClioPipelineError as e:
                 return DocassistStatus.FAILED, str(e), False
             except ClioModelError as e:
-                logger.error("Clio request %s: model call failed: %s", work.request.requestId, e.error_type)
-                return DocassistStatus.FAILED, endings.MODEL_ERROR, False
+                logger.error("Clio request %s: model call failed: %s (model %s)", work.request.requestId,
+                             e.error_type, e.model or "adapter default")
+                return DocassistStatus.FAILED, (endings.MODEL_NOT_FOUND if e.not_found else endings.MODEL_ERROR), False
             except Exception as e:
                 # Only the type: the message or traceback could hold the prompt or the doc.
                 logger.error("Clio request %s failed: %s", work.request.requestId, type(e).__name__)

@@ -13,9 +13,11 @@ from app.services.clio_settings import ClioSettings
 class ClioModelError(Exception):
     """A model call failed. Only the type is kept: the provider's message could hold the prompt."""
 
-    def __init__(self, error_type: str):
+    def __init__(self, error_type: str, model: Optional[str] = None, not_found: bool = False):
         super().__init__(f"model call failed: {error_type}")
         self.error_type = error_type
+        self.model = model
+        self.not_found = not_found  # the provider does not know the model (HTTP 404): retired or misspelled
 
 
 class UsageMeter:
@@ -36,7 +38,7 @@ class UsageMeter:
                 else:
                     yield item
         except Exception as e:
-            raise ClioModelError(type(e).__name__) from None
+            raise ClioModelError(type(e).__name__, model, getattr(e, "status_code", None) == 404) from None
 
     def add(self, model: Optional[str], input_tokens: Optional[int], output_tokens: Optional[int]) -> None:
         entry = self._tokens.setdefault(model, [0, 0])

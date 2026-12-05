@@ -58,8 +58,9 @@ class FakeConnector:
 
 
 class FakeAdapter(BaseAIAdapter):
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, error=None):
         self.fail = fail
+        self.error = error
         self.models = []
 
     async def chat(self, message, **kwargs):
@@ -69,7 +70,7 @@ class FakeAdapter(BaseAIAdapter):
         self.models.append(kwargs.get("model"))
         yield "hi"
         if self.fail:
-            raise RuntimeError("provider said: secret prompt")
+            raise self.error or RuntimeError("provider said: secret prompt")
         yield StreamResult(100, 50, "end_turn")
 
     def get_provider_name(self):
@@ -209,6 +210,20 @@ def test_a_model_failure_is_model_error_with_usage_and_no_message():
     assert connector.session.stopped_with == "failed"
 
 
+def test_a_provider_404_is_model_not_found_and_logs_the_model_not_the_prompt(caplog):
+    class NotFound(Exception):
+        status_code = 404
+
+    async def failing(work):
+        async for _ in work.meter.stream(FakeAdapter(fail=True, error=NotFound("secret prompt")), [], model="gone-1"):
+            pass
+
+    with caplog.at_level("ERROR"):
+        outcome, _ = run(failing)
+    assert (outcome.status, outcome.reason) == (DocassistStatus.FAILED, "model_not_found")
+    assert "gone-1" in caplog.text and "secret prompt" not in caplog.text
+
+
 def test_a_pipeline_error_reason_is_kept():
     async def failing(work):
         raise ClioPipelineError("custom_reason")
@@ -321,6 +336,11 @@ def test_a_failing_config_source_falls_back_to_env():
 
     outcome, _ = run(call, model_configs=Source())
     assert outcome.status == DocassistStatus.DONE and seen == ["m1"]
+
+
+def test_clio_model_is_unset_by_default_so_the_adapter_default_applies(monkeypatch):
+    monkeypatch.delenv("CLIO_MODEL", raising=False)
+    assert settings_from_env().model is None
 
 
 def test_env_settings_and_prices(monkeypatch):

@@ -18,7 +18,7 @@ def test_complete_uses_the_fast_model_with_a_low_token_limit(client, fake_adapte
 
     client.post("/docs/complete", json=BODY)
 
-    assert fake_adapter.calls[0]["model"] == "claude-haiku-4-5-20251001"
+    assert fake_adapter.calls[0]["model"] == "claude-haiku-5-5"
     assert fake_adapter.calls[0]["max_tokens"] <= 100
 
 
@@ -79,7 +79,7 @@ def test_complete_falls_back_on_empty_or_invalid_env(client, fake_adapter, monke
 
     client.post("/docs/complete", json=BODY)
 
-    assert fake_adapter.calls[0]["model"] == "claude-haiku-4-5-20251001"
+    assert fake_adapter.calls[0]["model"] == "claude-haiku-5-5"
     assert fake_adapter.calls[0]["max_tokens"] == 80
 
 
