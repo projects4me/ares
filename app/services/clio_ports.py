@@ -8,7 +8,7 @@ The ports a Clio run depends on, so the services never import a gateway or a mod
 """
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Optional, Protocol, Union
+from typing import TYPE_CHECKING, Optional, Protocol, Union
 
 from app.schemas.clio import ClioOutcome, ClioRequest, ClioUsage, DocassistReport, ReportRefused, ReportStored
 from app.schemas.grounding import GroundingResult
@@ -50,12 +50,6 @@ class ClioHandler(Protocol):
 
     async def handle(self, work: "ClioWork") -> None:
         """Returns when the work is done. Raises ClioPipelineError with a reason to fail the request."""
-
-
-class ModelConfigSource(Protocol):
-    """Reads an agent's `modelConfig` (Clio D-001); None when it has none or can't be read."""
-
-    async def model_config(self, agent_id: str) -> Optional[Any]: ...
 
 
 class DocTitleSource(Protocol):

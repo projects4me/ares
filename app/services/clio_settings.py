@@ -2,8 +2,10 @@
 Settings of a Clio run: the model and token limit of its model calls, how long a refused write waits for the
 feed before its one retry, and the per-model prices that turn tokens into a cost.
 
-Where Clio D-001 says (the agent's `modelConfig`: `model`, `maxTokens`) they come from the agent; a missing or
-invalid key falls back to env. The retry wait and the prices are env only.
+Where Clio D-001 and D-007 say, they come from the agent's `modelConfig`, which Gaia sends with the request:
+`model` and `maxTokens`, and `models` with a model per role (`writer`: the ask and review answer; `validator`: the
+grounding rewrite). A role's model is `models.<role>`, else `model`, else CLIO_MODEL, else the adapter's default; a
+missing or invalid key falls back that way. The retry wait and the prices are env only.
 
 Env:
 - CLIO_MODEL: the model of the run's calls (default: the adapter's own)
@@ -19,7 +21,12 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional
 
+WRITER = "writer"
+VALIDATOR = "validator"
+ROLES = (WRITER, VALIDATOR)
+
 logger = logging.getLogger(__name__)
+MAX_MODEL_NAME = 200
 
 DEFAULT_MAX_TOKENS = 4000
 DEFAULT_RETRY_WAIT_SECONDS = 5.0
@@ -39,6 +46,16 @@ class ClioSettings:
     max_tokens: int = DEFAULT_MAX_TOKENS
     retry_wait_seconds: float = DEFAULT_RETRY_WAIT_SECONDS
     prices: Mapping[str, ModelPrice] = field(default_factory=dict)
+    # The agent's model per role (ROLES); a role without one uses `model`.
+    models: Mapping[str, str] = field(default_factory=dict)
+
+    def model_for(self, role: str) -> Optional[str]:
+        return self.models.get(role) or self.model
+
+    def is_unpriced(self, model: Optional[str]) -> bool:
+        """Prices are configured but none is set for this model, so its calls cost 0."""
+        name = model or self.model
+        return bool(self.prices and name and name not in self.prices)
 
     def cost_usd(self, model: Optional[str], input_tokens: int, output_tokens: int) -> float:
         price = self.prices.get(model or self.model or "")
@@ -57,18 +74,28 @@ def settings_from_env() -> ClioSettings:
 
 
 def settings_for_agent(model_config: Any, base: ClioSettings) -> ClioSettings:
-    """base with the agent's valid `model` and `maxTokens`; anything else in modelConfig is ignored."""
+    """base with the agent's valid `model`, `maxTokens` and `models` (per role); anything else in modelConfig is
+    ignored."""
     if not isinstance(model_config, dict):
         return base
-    model = model_config.get("model")
     max_tokens = model_config.get("maxTokens")
     valid_tokens = isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0
+    roles = model_config.get("models")
+    roles = roles if isinstance(roles, dict) else {}
+    models = {role: _model_name(roles.get(role)) for role in ROLES}
     return ClioSettings(
-        model=model.strip() if isinstance(model, str) and model.strip() else base.model,
+        model=_model_name(model_config.get("model")) or base.model,
         max_tokens=max_tokens if valid_tokens else base.max_tokens,
         retry_wait_seconds=base.retry_wait_seconds,
         prices=base.prices,
+        models={role: model for role, model in models.items() if model},
     )
+
+
+def _model_name(value: Any) -> Optional[str]:
+    """A non-empty model name of at most MAX_MODEL_NAME characters, else None (the next fallback applies)."""
+    name = value.strip() if isinstance(value, str) else ""
+    return name if 0 < len(name) <= MAX_MODEL_NAME else None
 
 
 def _positive(raw: Optional[str], default, cast):

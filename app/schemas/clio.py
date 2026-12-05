@@ -2,7 +2,8 @@
 The Clio intake contract and what a Clio run reports back.
 
 - ClioRequest: the body Gaia (core/services/LLM.php) POSTs to /clio/requests for a
-  Docassist row (Gaia Docs D-008) it accepted.
+  Docassist row (Gaia Docs D-008) it accepted, with the acting agent's `modelConfig` and the
+  project's AI `provider` (Projectai) as Gaia had them when it accepted the request (Clio D-007).
 - ClioOutcome / ClioUsage: what the Clio pipeline returns for one request.
 - DocassistReport: the status and usage Clio writes back to the Docassist row.
 
@@ -10,16 +11,19 @@ The router validates against ClioRequest, the services work on the rest and the 
 gateway (adapters.gaia_docassist) sends DocassistReport, so they live outside all three.
 """
 
+import json
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 ID_MAX = 64
 PROMPT_MAX = 20000
 REASON_MAX = 500
 BLOCK_IDS_MAX = 50
+PROVIDER_MAX = 50  # Projectai.provider is varchar(50)
+MODEL_CONFIG_MAX = 4096  # characters of the modelConfig object as JSON; Clio reads three small keys from it
 
 RecordId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ID_MAX)]
 
@@ -39,6 +43,17 @@ class ClioRequest(BaseModel):
     agentId: RecordId
     actedFor: RecordId
     blockIds: Optional[Annotated[list[BlockId], Field(max_length=BLOCK_IDS_MAX)]] = None
+    # Clio D-007: the agent's runtime config (Clio validates its keys and falls back to env) and the
+    # project's provider; both optional, so a Gaia that does not send them yet still gets the env settings.
+    modelConfig: Optional[Dict[str, Any]] = None
+    provider: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=PROVIDER_MAX)]] = None
+
+    @field_validator("modelConfig")
+    @classmethod
+    def _model_config_is_small(cls, value):
+        if value is not None and len(json.dumps(value, default=str)) > MODEL_CONFIG_MAX:
+            raise ValueError(f"modelConfig is longer than {MODEL_CONFIG_MAX} characters as JSON")
+        return value
 
     @model_validator(mode="after")
     def _prompt_required_on_ask(self):
@@ -55,7 +70,7 @@ class ClioRequest(BaseModel):
     def __repr__(self) -> str:
         # Never the prompt: it is the person's text.
         return (f"ClioRequest(requestId={self.requestId!r}, docId={self.docId!r}, kind={self.kind!r}, "
-                f"agentId={self.agentId!r}, blockIds={len(self.blockIds or [])})")
+                f"agentId={self.agentId!r}, blockIds={len(self.blockIds or [])}, provider={self.provider!r})")
 
     __str__ = __repr__
 

@@ -3,11 +3,14 @@ Counts what a Clio run spends on the models: input and output tokens of every ca
 per-model prices of the settings. Handlers make their streamed calls through the meter so none is missed.
 """
 
+import logging
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from app.adapters.base_ai_adapter import BaseAIAdapter, StreamResult
 from app.schemas.clio import ClioUsage
-from app.services.clio_settings import ClioSettings
+from app.services.clio_settings import WRITER, ClioSettings
+
+logger = logging.getLogger(__name__)
 
 
 class ClioModelError(Exception):
@@ -25,11 +28,14 @@ class UsageMeter:
         self._settings = settings
         self._tokens: Dict[Optional[str], List[int]] = {}
 
-    async def stream(self, adapter: BaseAIAdapter, messages: List[Dict[str, Any]], **kwargs) -> AsyncIterator[str]:
-        """The reply's text deltas. Defaults to the settings' model and token limit; raises ClioModelError."""
+    async def stream(self, adapter: BaseAIAdapter, messages: List[Dict[str, Any]], role: str = WRITER,
+                     **kwargs) -> AsyncIterator[str]:
+        """The reply's text deltas. Defaults to the settings' model for the role (clio_settings.ROLES) and token
+        limit; raises ClioModelError."""
         kwargs.setdefault("max_tokens", self._settings.max_tokens)
-        if self._settings.model:
-            kwargs.setdefault("model", self._settings.model)
+        role_model = self._settings.model_for(role)
+        if role_model:
+            kwargs.setdefault("model", role_model)
         model = kwargs.get("model")
         try:
             async for item in adapter.chat_stream(messages, **kwargs):
@@ -46,6 +52,10 @@ class UsageMeter:
         entry[1] += output_tokens or 0
 
     def usage(self) -> ClioUsage:
+        for model in self._tokens:
+            if self._settings.is_unpriced(model):
+                logger.warning("Clio: model %r has no price in CLIO_MODEL_PRICES; its calls cost 0",
+                               model or self._settings.model)
         return ClioUsage(
             input_tokens=sum(i for i, _ in self._tokens.values()),
             output_tokens=sum(o for _, o in self._tokens.values()),

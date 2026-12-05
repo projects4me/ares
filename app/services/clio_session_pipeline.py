@@ -4,10 +4,13 @@ The Clio pipeline: runs one Docassist request in a collab session and reports ho
 It owns what Ask and Review share; the kinds plug in as handlers (ClioHandler), built in their own issues.
 A kind without a handler fails with not_supported.
 
-Per request: open a session as the request's agent (the connector waits for the snapshot), run the handler
-for the kind, then stop the session. A run ends as
+Per request: take the settings from the agent's `modelConfig` in the request over the env ones (Clio D-007),
+open a session as the request's agent (the connector waits for the snapshot), run the handler for the kind,
+then stop the session. A request naming a provider other than the one the handlers' adapter is for fails with
+provider_not_supported before any session or model call: no silent fallback to another provider. A run ends as
 - done;
 - failed with a short reason: doc_busy, no_writer, doc_locked, access_lost, protocol, model_error, model_not_found
+  (the provider refused the model), provider_not_supported
   (clio_endings maps each error code and `stopped` reason of the contract §1.9);
 - stopped: the runner cancelled the task, or the server sent `stopped` (request_closed, cancelled).
 Every ending reports what the model calls spent. Tokens, prompts and doc content are never logged.
@@ -21,7 +24,7 @@ from app.schemas import collab_errors as errors
 from app.schemas.clio import ClioOutcome, ClioRequest, DocassistStatus
 from app.schemas.collab_intents import Closed, Stopped
 from app.services import clio_endings as endings
-from app.services.clio_ports import ClioHandler, ClioPipeline, ClioPipelineError, ModelConfigSource
+from app.services.clio_ports import ClioHandler, ClioPipeline, ClioPipelineError
 from app.services.clio_settings import ClioSettings, settings_for_agent
 from app.services.clio_usage import ClioModelError, UsageMeter
 from app.services.clio_work import ClioWork
@@ -36,17 +39,21 @@ INTERNAL = "internal"
 
 class CollabClioPipeline(ClioPipeline):
     def __init__(self, connector: CollabConnector, handlers: Mapping[str, ClioHandler], settings: ClioSettings,
-                 model_configs: Optional[ModelConfigSource] = None):
+                 provider: Optional[str] = None):
+        """provider: the one the handlers' adapter is for; None accepts any (the handlers are provider-neutral)."""
         self._connector = connector
         self._handlers = handlers
         self._settings = settings
-        self._model_configs = model_configs
+        self._provider = provider.lower() if provider else None
 
     async def run(self, request: ClioRequest) -> ClioOutcome:
         handler = self._handlers.get(request.kind)
         if handler is None:
             return ClioOutcome(DocassistStatus.FAILED, reason=endings.NOT_SUPPORTED)
-        settings = await self._settings_for(request.agentId)
+        if not self._supports(request.provider):
+            logger.warning("Clio request %s: provider %r is not supported", request.requestId, request.provider)
+            return ClioOutcome(DocassistStatus.FAILED, reason=endings.PROVIDER_NOT_SUPPORTED)
+        settings = settings_for_agent(request.modelConfig, self._settings)
         meter = UsageMeter(settings)
         session: Optional[CollabSession] = None
         status, reason, server_ended = DocassistStatus.FAILED, endings.PROTOCOL, False
@@ -71,15 +78,9 @@ class CollabClioPipeline(ClioPipeline):
             await self._finish(session, status, reason, server_ended)
         return ClioOutcome(status, meter.usage(), reason if status != DocassistStatus.DONE else None)
 
-    async def _settings_for(self, agent_id: str) -> ClioSettings:
-        if self._model_configs is None:
-            return self._settings
-        try:
-            return settings_for_agent(await self._model_configs.model_config(agent_id), self._settings)
-        except Exception as e:
-            logger.warning("Could not read modelConfig of agent %s (%s); using env settings", agent_id,
-                           type(e).__name__)
-            return self._settings
+    def _supports(self, provider: Optional[str]) -> bool:
+        """No provider in the request means the default one."""
+        return not provider or self._provider is None or provider.lower() == self._provider
 
     async def _work(self, handler: ClioHandler, work: ClioWork):
         """Runs the handler beside the session's events. Returns (status, reason, whether the server ended it)."""

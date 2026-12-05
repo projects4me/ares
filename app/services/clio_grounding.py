@@ -24,6 +24,7 @@ from app.schemas.knowledge import (Convention, Evidence, Fact, FactsAnswer, Fact
                                    ValidateAnswer, ValidateResult)
 from app.services import docs_prompts
 from app.services.clio_ports import SuggestionEvidenceSink
+from app.services.clio_settings import VALIDATOR
 from app.services.clio_usage import ClioModelError, UsageMeter
 from app.services.html_sanitizer import sanitize_html
 from app.services.knowledge_ports import KnowledgeSource
@@ -107,7 +108,7 @@ class ClioGrounding:
         message = docs_prompts.rewrite_message(draft, validation.violations)
         text = ""
         try:
-            async for delta in meter.stream(self._adapter, [{"role": "user", "content": message}],
+            async for delta in meter.stream(self._adapter, [{"role": "user", "content": message}], role=VALIDATOR,
                                             system=docs_prompts.REWRITE_SYSTEM):
                 text += delta
         except ClioModelError as e:
