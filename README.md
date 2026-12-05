@@ -6,6 +6,23 @@ Projects4Me AI service (FastAPI). House rules and architecture: `CLAUDE.md`.
 
 `pytest` runs the suite (see the workspace skill `run-tests`). No test calls a live model.
 
+### Mnemosyne integration tests (Clio)
+
+`tests/test_mnemosyne_integration.py` runs the Mnemosyne gateway and Clio's grounding against a **real** Mnemosyne
+(contract v1) with an indexed Gaia repository, instead of the in-test fake. They are **skipped unless
+`MNEMOSYNE_IT_URL`, `MNEMOSYNE_IT_TOKEN` (an agent token) and `MNEMOSYNE_IT_ACTED_FOR` (a user id who sees the
+repository) are set**, so the default run and CI never call it.
+
+```
+MNEMOSYNE_IT_URL=http://localhost:PORT MNEMOSYNE_IT_TOKEN=... MNEMOSYNE_IT_ACTED_FOR=<user id>   python -m pytest tests/test_mnemosyne_integration.py -rs
+```
+
+Optional, each with a default or a skip message: `MNEMOSYNE_IT_MODEL` (a model the index knows, default
+`Workspace`), `MNEMOSYNE_IT_NEW_SUBJECT` (one it does not), `MNEMOSYNE_IT_BAD_DRAFT` / `MNEMOSYNE_IT_GOOD_DRAFT` (a
+draft that breaks a field-role convention, and its rewrite), `MNEMOSYNE_IT_NO_REPO_ACTED_FOR` (a user who sees no
+repository). The stale test skips unless the index reports stale. No live model is called (the rewrite is a fake),
+and tokens never appear in assertions (don't run with `-l`, and don't share failure output from a real index).
+
 ### Collab simulation tests (Clio)
 
 `tests/test_clio_collab_simulation.py` runs Clio's Ask and Review for real against the collab server as the
