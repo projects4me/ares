@@ -31,7 +31,7 @@ def ask_settings() -> ModelSettings:
 
 def complete_settings() -> ModelSettings:
     return ModelSettings(
-        os.getenv("ARES_DOCS_COMPLETE_MODEL") or "claude-haiku-4-5-20251001",
+        os.getenv("ARES_DOCS_COMPLETE_MODEL") or "claude-haiku-5-5",
         _int_env("ARES_DOCS_COMPLETE_MAX_TOKENS", 80),
     )
 

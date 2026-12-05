@@ -10,6 +10,7 @@ from app.schemas.clio import DocassistStatus
 
 NOT_SUPPORTED = "not_supported"
 MODEL_ERROR = "model_error"
+MODEL_NOT_FOUND = "model_not_found"
 PROTOCOL = "protocol"
 NO_WRITER = "no_writer"
 DOC_LOCKED = "doc_locked"

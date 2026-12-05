@@ -2,6 +2,20 @@
 
 Projects4Me AI service (FastAPI). House rules and architecture: `CLAUDE.md`.
 
+## Models
+
+Model names come from the environment (see `.env.example`); an empty value means the default.
+
+| Variable | Default |
+|---|---|
+| `ARES_DEFAULT_MODEL` | `claude-sonnet-5-5` |
+| `CLIO_MODEL` | `ARES_DEFAULT_MODEL` |
+| `ARES_DOCS_ASK_MODEL`, `ARES_DOCS_REVIEW_MODEL` | `ARES_DEFAULT_MODEL` |
+| `ARES_DOCS_COMPLETE_MODEL` | `claude-haiku-5-5` |
+
+When the provider does not know the model (HTTP 404, e.g. a retired one), a Clio request fails with the reason
+`model_not_found` and the log names the model, never the prompt.
+
 ## Tests
 
 `pytest` runs the suite (see the workspace skill `run-tests`). No test calls a live model.

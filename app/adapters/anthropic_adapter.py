@@ -5,6 +5,7 @@ from .base_ai_adapter import BaseAIAdapter, StreamResult
 
 
 DEFAULT_MAX_TOKENS = 10000
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
 def _default_max_tokens() -> int:
@@ -91,7 +92,7 @@ class AnthropicAdapter(BaseAIAdapter):
     
     def _request(self, message, kwargs: Dict[str, Any]) -> Dict[str, Any]:
         """The messages.create/stream arguments for a call, with the env defaults filled in."""
-        model = kwargs.get("model") or os.getenv("ARES_DEFAULT_MODEL") or "claude-sonnet-4-20250514"
+        model = kwargs.get("model") or os.getenv("ARES_DEFAULT_MODEL") or DEFAULT_MODEL
         max_tokens = kwargs.get("max_tokens")
         if max_tokens is None:
             max_tokens = _default_max_tokens()
@@ -128,7 +129,7 @@ class AnthropicAdapter(BaseAIAdapter):
             message (str): The message to send to Claude
             **kwargs: Additional parameters for the API call
                 model (str, optional): The Claude model to use. Defaults to the
-                    ARES_DEFAULT_MODEL env var, else "claude-sonnet-4-20250514"
+                    ARES_DEFAULT_MODEL env var, else "claude-sonnet-5-5"
                 max_tokens (int, optional): Maximum tokens for the response.
                     Defaults to the ARES_DEFAULT_MAX_TOKENS env var, else 10000
                 system (str, optional): System prompt sent apart from the messages
