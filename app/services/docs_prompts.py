@@ -115,8 +115,22 @@ def complete_message(title: str, heading_path: List[str], before: str, after: st
     return _context(title, heading_path, before, after)
 
 
-def review_message(title: str, text: str) -> str:
-    return "\n".join([_tag("title", title), _tag("document", text)])
+def review_message(title: str, text: str, knowledge: str = "") -> str:
+    """`knowledge` is the ready <knowledge> block (knowledge_block); empty leaves it out."""
+    parts = [_tag("title", title), _tag("document", text)]
+    if knowledge:
+        parts.append(knowledge)
+    return "\n".join(parts)
+
+
+def review_system(with_knowledge: bool) -> str:
+    """The Review rules; with workspace knowledge in the message they include how to treat it, and that a
+    passage breaking a convention it states is a finding (with the expected names as the replacement)."""
+    if not with_knowledge:
+        return REVIEW_SYSTEM
+    return (f"{REVIEW_SYSTEM}\n{KNOWLEDGE_RULE}\nWhere the document names a model, field or convention "
+            "<knowledge> covers and does not follow it, report an inconsistency finding that says which "
+            "convention it breaks; its replacement uses the names and values <knowledge> gives.")
 
 
 def fact_line(fact: Fact) -> str:

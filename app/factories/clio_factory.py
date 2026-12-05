@@ -78,7 +78,7 @@ def _default_handlers(docassist: GaiaDocassistClient, mnemosyne: MnemosyneClient
         logger.warning("Clio ask and review are off: no AI adapter (%s)", type(e).__name__)
         return {}
     grounding = ClioGrounding(mnemosyne, adapter, CountingEvidenceSink(), GroundingLimits.from_env())
-    return {"ask": ClioAskHandler(adapter, docassist, grounding=grounding), "review": ClioReviewHandler(adapter, docassist)}
+    return {"ask": ClioAskHandler(adapter, docassist, grounding=grounding), "review": ClioReviewHandler(adapter, docassist, grounding=grounding)}
 
 
 async def _close_all(*closers) -> None:
