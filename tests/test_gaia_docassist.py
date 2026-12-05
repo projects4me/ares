@@ -176,3 +176,15 @@ def test_doc_title_raises_on_a_gaia_failure(client, gaia):
     gaia.responses = [(500, {"errors": []})]
     with pytest.raises(GaiaUnavailable):
         run(client.doc_title("d1", "agent-1"))
+
+
+def test_one_ares_credential_serves_search_sync_and_the_delegation_grant(gaia, client):
+    """No second credential: the service token and the agent token are both signed in as the ares client."""
+    gaia.responses.append((200, {"data": {}}))
+    run(client.report("req-1", "agent-clio", DONE))
+    run(client._auth.token())
+    delegation, service = gaia.token_forms()
+    assert service["grant_type"] == ["client_credentials"]
+    assert delegation["grant_type"] == [AGENT_DELEGATION_GRANT]
+    for form in (delegation, service):
+        assert form["client_id"] == ["ares-client"] and form["client_secret"] == [SECRET]
