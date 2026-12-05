@@ -20,6 +20,15 @@ When the provider does not know the model (HTTP 404, e.g. a retired one), a Clio
 
 `pytest` runs the suite (see the workspace skill `run-tests`). No test calls a live model.
 
+### Clio's Gaia setup
+
+Ares uses its one `ares` service credential (`GAIA_CLIENT_ID`, `GAIA_CLIENT_SECRET`) for both semantic search sync
+(`client_credentials`) and Clio's delegation grant (acting as the Clio agent). It needs no second or runtime-kind credential. In Gaia:
+
+- the `ares` client holds `agent.delegate`;
+- the Clio agent is bound to the `ares` client (agent binding, agaia-5395);
+- the Clio agent's `delegationScopes` cover `doc.get docassist.get docassist.update user.get` (see aa-5394).
+
 ### Mnemosyne integration tests (Clio)
 
 `tests/test_mnemosyne_integration.py` runs the Mnemosyne gateway and Clio's grounding against a **real** Mnemosyne
