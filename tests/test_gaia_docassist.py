@@ -89,7 +89,7 @@ def test_signs_in_through_the_agent_delegation_grant(gaia, client):
     [form] = gaia.token_forms()
     assert form == {"grant_type": [AGENT_DELEGATION_GRANT], "agent_id": ["agent-clio"],
                     "scope": [DELEGATION_SCOPE], "client_id": ["ares-client"], "client_secret": [SECRET]}
-    assert DELEGATION_SCOPE == "doc.get docassist.get docassist.update"
+    assert DELEGATION_SCOPE == "doc.get docassist.get docassist.update user.get"
 
 
 def test_reuses_an_agents_token_and_signs_in_per_agent(gaia, client):
