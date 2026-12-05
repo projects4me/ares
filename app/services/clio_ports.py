@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Optional, Protocol, Union
 
 from app.schemas.clio import ClioOutcome, ClioRequest, ClioUsage, DocassistReport, ReportRefused, ReportStored
+from app.schemas.grounding import GroundingResult
 
 
 if TYPE_CHECKING:
@@ -61,3 +62,11 @@ class DocTitleSource(Protocol):
     """Reads a doc's title as the request's agent (adapters.gaia_docassist.GaiaDocassistClient); empty when refused."""
 
     async def doc_title(self, doc_id: str, agent_id: str) -> str: ...
+
+
+class SuggestionEvidenceSink(Protocol):
+    """Takes the grounding result of each suggestion Clio makes (Clio D-005). Where it attaches to the
+    suggestion is the evidence-on-suggestions contract's to decide; for now it only counts
+    (services.clio_evidence_counter.CountingEvidenceSink)."""
+
+    def record(self, result: GroundingResult) -> None: ...
