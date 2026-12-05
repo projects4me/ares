@@ -61,10 +61,33 @@ def test_an_invalid_body_is_422_and_not_queued(clio, runner, change):
     assert runner.submitted == []
 
 
-@pytest.mark.parametrize("missing", ["requestId", "docId", "projectId", "kind", "prompt", "agentId", "actedFor"])
+@pytest.mark.parametrize("missing", ["requestId", "docId", "projectId", "kind", "agentId", "actedFor"])
 def test_a_missing_field_is_422(clio, runner, missing):
     body = {k: v for k, v in BODY.items() if k != missing}
     assert clio.post("/clio/requests", json=body).status_code == 422
+    assert runner.submitted == []
+
+
+def test_ask_without_a_prompt_is_422(clio, runner):
+    body = {k: v for k, v in BODY.items() if k != "prompt"}
+    assert clio.post("/clio/requests", json=body).status_code == 422
+    assert clio.post("/clio/requests", json={**body, "prompt": None}).status_code == 422
+    assert runner.submitted == []
+
+
+def test_review_without_a_prompt_is_accepted(clio, runner):
+    body = {k: v for k, v in BODY.items() if k != "prompt"}
+    assert clio.post("/clio/requests", json={**body, "kind": "review"}).status_code == 202
+    assert runner.submitted[0].prompt is None
+
+
+def test_review_with_a_null_prompt_is_accepted(clio, runner):
+    assert clio.post("/clio/requests", json={**BODY, "kind": "review", "prompt": None}).status_code == 202
+    assert runner.submitted[0].prompt is None
+
+
+def test_review_with_a_blank_prompt_is_422(clio, runner):
+    assert clio.post("/clio/requests", json={**BODY, "kind": "review", "prompt": "  "}).status_code == 422
     assert runner.submitted == []
 
 
