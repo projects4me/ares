@@ -13,8 +13,20 @@ Model names come from the environment (see `.env.example`); an empty value means
 | `ARES_DOCS_ASK_MODEL`, `ARES_DOCS_REVIEW_MODEL` | `ARES_DEFAULT_MODEL` |
 | `ARES_DOCS_COMPLETE_MODEL` | `claude-haiku-5-5` |
 
+`CLIO_MODEL` is only the fallback: a Clio request runs on the acting agent's `modelConfig`, which Gaia sends with
+the request (Clio D-007 in `docs/architecture/clio/decisions.md`):
+
+```json
+{"model": "...", "maxTokens": 4000, "models": {"writer": "...", "validator": "..."}}
+```
+
+A role's model is `models.<role>`, else `model`, else `CLIO_MODEL`. `writer` writes the Ask and Review answers,
+`validator` the grounding rewrite.
+
 When the provider does not know the model (HTTP 404, e.g. a retired one), a Clio request fails with the reason
-`model_not_found` and the log names the model, never the prompt.
+`model_not_found` and the log names the model, never the prompt. A request whose project names a provider Ares has
+no Clio adapter for (`AI_PROVIDER` is the one it runs) fails with `provider_not_supported`. Neither falls back to
+another model or provider.
 
 ## Tests
 

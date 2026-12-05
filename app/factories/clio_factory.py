@@ -62,7 +62,7 @@ class ClioFactory:
                 mnemosyne = MnemosyneClient.from_env(docassist.agent_token)
                 closers.append(mnemosyne.aclose)
                 handlers = _default_handlers(docassist, mnemosyne)
-            pipeline = CollabClioPipeline(collab, handlers, settings_from_env())
+            pipeline = CollabClioPipeline(collab, handlers, settings_from_env(), AIServiceFactory.default_provider())
             close = functools.partial(_close_all, *closers)
         return ClioRunner(functools.partial(run_request, pipeline, docassist),
                           max_size=_positive_int_env("CLIO_QUEUE_SIZE", DEFAULT_QUEUE_SIZE),

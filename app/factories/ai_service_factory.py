@@ -68,10 +68,7 @@ class AIServiceFactory:
             # Use the service
             response = await ai_service.chat("Hello, how are you?")
         """
-        if provider is None:
-            provider = os.getenv("AI_PROVIDER", "anthropic").lower()
-        
-        provider = provider.lower()
+        provider = (provider or cls.default_provider()).lower()
         
         if provider not in cls._adapters:
             available_providers = ", ".join(cls.get_available_providers())
@@ -79,6 +76,11 @@ class AIServiceFactory:
         
         return cls._adapters[provider]()
     
+    @classmethod
+    def default_provider(cls) -> str:
+        """The provider create_ai_service uses when none is given: AI_PROVIDER, else 'anthropic' (lowercase)."""
+        return os.getenv("AI_PROVIDER", "anthropic").lower()
+
     @classmethod
     def get_available_providers(cls) -> list:
         """

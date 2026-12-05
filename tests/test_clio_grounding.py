@@ -33,13 +33,14 @@ class FakeModel(BaseAIAdapter):
     """Answers every streamed call with the next reply (the last one repeats), or fails."""
 
     def __init__(self, *replies, fail=False):
-        self.replies, self.fail, self.calls = list(replies) or [GOOD_DRAFT], fail, []
+        self.replies, self.fail, self.calls, self.models = list(replies) or [GOOD_DRAFT], fail, [], []
 
     async def chat(self, message, **kwargs):
         raise NotImplementedError
 
     async def chat_stream(self, messages, **kwargs):
         self.calls.append((messages[0]["content"], kwargs.get("system")))
+        self.models.append(kwargs.get("model"))
         if self.fail:
             raise RuntimeError("provider said: " + messages[0]["content"])
         reply = self.replies[min(len(self.calls), len(self.replies)) - 1]
@@ -171,6 +172,17 @@ def test_one_rewrite_fixes_the_violations_and_its_usage_counts():
     assert "Correct the draft" in system
     assert meter.usage().input_tokens == 100 and meter.usage().output_tokens == 20 and meter.usage().cost_usd > 0
     assert sink.counts.grounded == 1
+
+
+def test_the_rewrite_runs_on_the_validator_model():
+    model = FakeModel(GOOD_DRAFT)
+    meter = UsageMeter(ClioSettings(model="m1", models={"writer": "w1", "validator": "v1"}))
+
+    async def go():
+        async with FakeMnemosyne() as server:
+            return await grounded(server, lambda g: g.check(BAD_DRAFT, Knowledge(), "user-7", "a-1", meter), model)
+    checked, _ = run(go())
+    assert checked.rewritten and model.models == ["v1"]
 
 
 def test_the_rewrite_keeps_only_the_allowed_tags():

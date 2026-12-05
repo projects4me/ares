@@ -90,13 +90,25 @@ changed.
 
 ---
 
+### D-007 — The acting agent's `modelConfig` and the project's provider come with the request
+
+| | |
+|---|---|
+| Status | Accepted (aa-5399) |
+| Decision | Gaia sends the acting agent's `modelConfig` (the Agent's JSON object) and the project's `provider` (Projectai) in the body of `POST /clio/requests`, as optional fields beside `agentId`. Clio reads this shape: `{"model", "maxTokens", "models": {"writer", "validator"}}`. `writer` is the model that writes the Ask and Review answers, `validator` the one that rewrites a draft that broke workspace conventions (D-005); a `gate` role joins when the gate of D-004 is built. A role's model is `models.<role>`, else `model`, else `CLIO_MODEL`, else the adapter's default; `maxTokens` falls back to `CLIO_MAX_TOKENS`. A missing or invalid key falls back (D-001); unknown keys are ignored. A provider other than the one Ares runs Clio on (`AI_PROVIDER`) fails the request with `provider_not_supported` before any session or model call; a model the provider refuses (HTTP 404) fails it with `model_not_found`. Neither falls back to another provider or model. |
+| Rationale | Gaia already loads the Projectai row and the agent to accept the request, so sending the config costs no extra call and needs no new ACL, where reading `GET agent/<id>` with the agent's token would need `agent.get` in every Clio agent's delegation scopes and an ACL rule letting an agent read its own row. The run also uses the config as it was when the request was accepted. Failing on a refused model or provider tells the agent's owner what to fix; a silent fallback would run on a model nobody chose and hide the misconfiguration. |
+| Implications | Both fields are optional, so Ares accepts them before Gaia sends them (Ares first, then the Gaia change in `core/services/LLM.php`). Changing the model for a project is an edit of its agent's `modelConfig`, not an Ares deploy. Prices stay in Ares env (`CLIO_MODEL_PRICES`): a model without a price costs 0. A second provider needs a Clio adapter (and handlers) per provider; until then Ares supports exactly one. |
+
+---
+
 ## Open questions
 
 - Where the Proactive opt-in lives: a user preference, a per-doc setting, or both.
-- The shape of Clio's settings in `modelConfig` until agent types exist, and when agent types are worth adding.
+- When agent types are worth adding, and which further Clio settings (thresholds, modes) join `modelConfig` (D-007
+  settles the model keys).
 - How long a doc session may keep its gate and writer context warm (the PoC recycles its processes after a few
   turns), and the cost limit per person or per workspace.
 - When Keeper mode starts, what counts as drift, and whom Keeper acts for (D-002).
-- The Gaia contract for how Ares reads an Agent's `modelConfig` and gets a user-delegated token (D-001, D-003).
+- The Gaia contract for how Ares gets a user-delegated token (D-003); `modelConfig` comes with the request (D-007).
 - How the doc server reports suggestion outcomes to Clio, and where the ungrounded label sits in the intent
   messages (D-003, D-005, D-006).

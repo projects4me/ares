@@ -11,7 +11,9 @@ from app.schemas.collab_doc_view import DocView
 from app.schemas.collab_intents import Closed, Stopped
 from app.services.clio_ports import ClioPipelineError
 from app.services.clio_session_pipeline import CollabClioPipeline
-from app.services.clio_settings import ClioSettings, ModelPrice, settings_for_agent, settings_from_env
+from app.services.clio_usage import UsageMeter
+from app.services.clio_settings import (VALIDATOR, WRITER, ClioSettings, ModelPrice, settings_for_agent,
+                                        settings_from_env)
 
 REQUEST = ClioRequest(requestId="req-1", docId="doc-1", projectId="p", kind="ask", prompt="secret prompt",
                       agentId="agent-1", actedFor="user-1")
@@ -91,10 +93,10 @@ class Handler:
         await self.fn(work)
 
 
-def run(handler, connector=None, settings=SETTINGS, kind="ask", model_configs=None):
+def run(handler, connector=None, settings=SETTINGS, kind="ask", provider=None, request=REQUEST):
     connector = connector or FakeConnector()
-    pipeline = CollabClioPipeline(connector, {kind: Handler(handler)} if handler else {}, settings, model_configs)
-    return asyncio.run(pipeline.run(REQUEST)), connector
+    pipeline = CollabClioPipeline(connector, {kind: Handler(handler)} if handler else {}, settings, provider)
+    return asyncio.run(pipeline.run(request)), connector
 
 
 async def noop(work):
@@ -310,32 +312,78 @@ def test_settings_come_from_the_agents_model_config_with_env_fallback():
         assert (got.model, got.max_tokens) == ("env-model", 1000)
 
 
-def test_the_run_uses_the_agents_model():
-    class Source:
-        async def model_config(self, agent_id):
-            return {"model": "agent-model"}
+def test_models_per_role_fall_back_to_model_then_env():
+    base = ClioSettings(model="env-model")
+    got = settings_for_agent({"model": "agent-model", "models": {"writer": " w1 ", "validator": "", "gate": "g"}},
+                             base)
+    assert (got.model_for(WRITER), got.model_for(VALIDATOR)) == ("w1", "agent-model")
+    assert "gate" not in got.models
+    got = settings_for_agent({"models": {"validator": "v1"}}, base)
+    assert (got.model_for(WRITER), got.model_for(VALIDATOR)) == ("env-model", "v1")
+    for bad in ({"models": "w1"}, {"models": {"writer": 5}}, {"models": None}):
+        assert settings_for_agent(bad, base).model_for(WRITER) == "env-model"
+    for bad in ({"model": "x" * 201}, {"models": {"writer": "x" * 201}}):
+        assert settings_for_agent(bad, base).model_for(WRITER) == "env-model"
 
+
+def test_an_unpriced_model_costs_0_with_a_warning(caplog):
+    meter = UsageMeter(ClioSettings(model="m1", prices={"m1": ModelPrice(3.0, 15.0)}))
+    meter.add("other", 1000, 1000)
+    meter.add("m1", 1000, 1000)
+    with caplog.at_level("WARNING"):
+        assert meter.usage().cost_usd == 0.018
+    assert "'other' has no price" in caplog.text and "'m1'" not in caplog.text
+
+
+def test_the_run_uses_the_model_config_in_the_request():
+    seen = []
+
+    async def call(work):
+        seen.append((work.settings.model, work.settings.max_tokens))
+
+    request = REQUEST.model_copy(update={"modelConfig": {"model": "agent-model", "maxTokens": 77}})
+    run(call, request=request)
+    assert seen == [("agent-model", 77)]
+
+
+def test_without_a_model_config_the_run_uses_env_settings():
     seen = []
 
     async def call(work):
         seen.append(work.settings.model)
 
-    run(call, model_configs=Source())
-    assert seen == ["agent-model"]
-
-
-def test_a_failing_config_source_falls_back_to_env():
-    class Source:
-        async def model_config(self, agent_id):
-            raise RuntimeError("down")
-
-    seen = []
-
-    async def call(work):
-        seen.append(work.settings.model)
-
-    outcome, _ = run(call, model_configs=Source())
+    outcome, _ = run(call)
     assert outcome.status == DocassistStatus.DONE and seen == ["m1"]
+
+
+def test_the_meter_calls_the_roles_model_and_prices_it():
+    adapter = FakeAdapter()
+    settings = ClioSettings(model="m1", models={"validator": "v1"},
+                            prices={"m1": ModelPrice(3.0, 15.0), "v1": ModelPrice(1.0, 5.0)})
+
+    async def call(work):
+        async for _ in work.meter.stream(adapter, []):
+            pass
+        async for _ in work.meter.stream(adapter, [], role=VALIDATOR):
+            pass
+
+    outcome, _ = run(call, settings=settings)
+    assert adapter.models == ["m1", "v1"]
+    assert outcome.usage.cost_usd == pytest.approx((100 * 3 + 50 * 15 + 100 * 1 + 50 * 5) / 1_000_000)
+
+
+@pytest.mark.parametrize("provider", [None, "", "anthropic", "Anthropic"])
+def test_a_request_on_the_pipelines_provider_runs(provider):
+    request = REQUEST.model_copy(update={"provider": provider})
+    outcome, connector = run(noop, provider="anthropic", request=request)
+    assert outcome.status == DocassistStatus.DONE and connector.opened
+
+
+def test_a_request_on_another_provider_fails_before_any_session():
+    request = REQUEST.model_copy(update={"provider": "openai"})
+    outcome, connector = run(noop, provider="anthropic", request=request)
+    assert (outcome.status, outcome.reason) == (DocassistStatus.FAILED, "provider_not_supported")
+    assert connector.opened == []
 
 
 def test_clio_model_is_unset_by_default_so_the_adapter_default_applies(monkeypatch):

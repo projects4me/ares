@@ -140,6 +140,22 @@ def test_the_request_repr_never_holds_the_prompt(clio, runner):
     assert "Summarise" not in repr(request) and "Summarise" not in str(request)
 
 
+def test_model_config_and_provider_are_optional_and_reach_the_runner(clio, runner):
+    config = {"model": "m", "models": {"writer": "w"}, "maxTokens": 100}
+    assert clio.post("/clio/requests", json={**BODY, "modelConfig": config, "provider": " anthropic "}).status_code == 202
+    assert runner.submitted[0].modelConfig == config and runner.submitted[0].provider == "anthropic"
+    assert clio.post("/clio/requests", json={**BODY, "modelConfig": None, "provider": None}).status_code == 202
+    clio.post("/clio/requests", json=BODY)
+    assert runner.submitted[-1].modelConfig is None and runner.submitted[-1].provider is None
+
+
+@pytest.mark.parametrize("change", [{"modelConfig": "junk"}, {"modelConfig": ["m"]}, {"provider": "x" * 51},
+                                    {"modelConfig": {"model": "x" * 5000}}])
+def test_a_model_config_not_an_object_or_a_long_provider_is_422(clio, runner, change):
+    assert clio.post("/clio/requests", json={**BODY, **change}).status_code == 422
+    assert runner.submitted == []
+
+
 def test_block_ids_are_optional_and_reach_the_runner(clio, runner):
     ids = ["abc123def456", "zz9900aa11bb"]
     assert clio.post("/clio/requests", json={**BODY, "blockIds": ids}).status_code == 202
