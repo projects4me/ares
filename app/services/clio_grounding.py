@@ -75,6 +75,10 @@ class ClioGrounding:
         return Knowledge(block=docs_prompts.knowledge_block(lines), sources=tuple(dict.fromkeys(sources)),
                          reasons=tuple(reasons))
 
+    def record_note(self, knowledge: Knowledge) -> None:
+        """The grounding result of a note: what the review's knowledge was (a note has no draft to validate)."""
+        self._sink.record(grounding_result(list(knowledge.reasons), list(knowledge.sources)))
+
     async def check(self, draft_html: str, knowledge: Knowledge, acted_for: str, agent_id: str,
                     meter: UsageMeter, subject: Optional[str] = None) -> CheckedDraft:
         """Validates the draft; with violations, asks the model once to rewrite it (its usage goes to the run's

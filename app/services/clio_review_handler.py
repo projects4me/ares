@@ -12,6 +12,7 @@ maxOpenSuggestions. Done when a note was written or there was nothing to report;
 finding was refused. Findings, quotes and doc text are never logged.
 """
 
+import html
 import logging
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -21,9 +22,13 @@ from app.adapters.base_ai_adapter import BaseAIAdapter
 from app.schemas import collab_errors as errors
 from app.schemas.collab_doc_view import DocView
 from app.schemas.collab_intents import Quote, ReplaceText
+from app.schemas.grounding import Knowledge
 from app.schemas.docs import FindingCategory, ReviewFinding
 from app.services import docs_prompts
 from app.services.ai_call import AIProviderError
+from app.services.clio_grounding import ClioGrounding
+from app.services.clio_subjects import extract_subjects
+from app.services.prosemirror_html import html_to_nodes, nodes_to_text
 from app.services.clio_endings import DOC_BUSY, MODEL_ERROR
 from app.services.clio_ports import ClioPipelineError, DocTitleSource
 from app.services.clio_title import read_title
@@ -45,16 +50,18 @@ class _Located:
 
 
 class ClioReviewHandler:
-    def __init__(self, adapter: BaseAIAdapter, titles: DocTitleSource):
+    def __init__(self, adapter: BaseAIAdapter, titles: DocTitleSource, grounding: Optional[ClioGrounding] = None):
         self._adapter = adapter
         self._titles = titles
+        self._grounding = grounding
 
     async def handle(self, work: ClioWork) -> None:
         title = await read_title(self._titles, work)
         text = _doc_text(work.session.view)
         if not text.strip():
             return
-        findings = keep_valid_findings(await self._findings(work, title, text), text)
+        knowledge = await self._knowledge(work, title, text)
+        findings = keep_valid_findings(await self._findings(work, title, text, knowledge), text)
         located = [item for item in (_locate(work.session.view, f) for f in findings) if item]
         view = work.session.view
         limits = work.session.ready.limits
@@ -81,16 +88,26 @@ class ClioReviewHandler:
             written += 1
             notes_left -= 1
             if item.finding.replacement and suggestions_left > 0:
-                if await self._replace(work, item):
+                # The replacement's check records this finding's one grounding result.
+                if await self._replace(work, item, knowledge):
                     suggestions_left -= 1
+            elif self._grounding:
+                self._grounding.record_note(knowledge)
         if refused and not written:
             raise ClioPipelineError(DOC_BUSY)
 
-    async def _findings(self, work: ClioWork, title: str, text: str) -> List:
-        message = docs_prompts.review_message(title, text)
+    async def _knowledge(self, work: ClioWork, title: str, text: str) -> Knowledge:
+        if self._grounding is None:
+            return Knowledge()
+        headings = [b.text for b in work.session.view.blocks if b.type == "heading"]
+        subjects = extract_subjects(title, "", text, headings)
+        return await self._grounding.knowledge(subjects, work.request.actedFor, work.request.agentId)
+
+    async def _findings(self, work: ClioWork, title: str, text: str, knowledge: Knowledge) -> List:
+        message = docs_prompts.review_message(title, text, knowledge.block)
         reply = ""
         stream = work.meter.stream(self._adapter, [{"role": "user", "content": message}],
-                                   system=docs_prompts.REVIEW_SYSTEM,
+                                   system=docs_prompts.review_system(bool(knowledge.block)),
                                    max_tokens=review_settings().max_tokens)
         async with aclosing(stream):
             async for delta in stream:
@@ -110,15 +127,30 @@ class ClioReviewHandler:
                                 Quote(start, end), _severity(item.finding))
         return True
 
-    async def _replace(self, work: ClioWork, item: _Located) -> bool:
+    async def _checked(self, work: ClioWork, item: _Located, knowledge: Knowledge) -> str:
+        """The replacement after validation: rewritten once on violations, kept (ungrounded) when a violation
+        is left or Mnemosyne could not be had."""
+        replacement = item.finding.replacement
+        if self._grounding is None:
+            return replacement
+        draft = f"<p>{html.escape(replacement, quote=False)}</p>"
+        checked = await self._grounding.check(draft, knowledge, work.request.actedFor, work.request.agentId,
+                                              work.meter)
+        if not checked.rewritten:
+            return replacement
+        return nodes_to_text(html_to_nodes(checked.html)).strip() or replacement
+
+    async def _replace(self, work: ClioWork, item: _Located, knowledge: Knowledge) -> bool:
         """Proposes the replacement; any refusal but the session closing leaves the note alone."""
+        replacement = await self._checked(work, item, knowledge)
+
         async def send(view: DocView) -> bool:
             found = _find(view, item)
             if found is None:
                 return False
             try:
                 await work.session.propose(view.read_set([item.block_id]),
-                                           [ReplaceText(item.block_id, found[0], found[1], item.finding.replacement)],
+                                           [ReplaceText(item.block_id, found[0], found[1], replacement)],
                                            item.finding.message)
             except errors.Conflict:
                 return False
