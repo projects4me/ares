@@ -97,12 +97,18 @@ def _context(title: str, heading_path: List[str], before: str, after: str) -> st
 
 
 def ask_message(instruction: str, selection_html: str, title: str, heading_path: List[str],
-                before: str, after: str) -> str:
-    return "\n".join([
-        _context(title, heading_path, before, after),
-        _tag("selection", selection_html),
-        _tag("instruction", instruction),
-    ])
+                before: str, after: str, knowledge: str = "") -> str:
+    """`knowledge` is the ready <knowledge> block (knowledge_block); empty leaves it out."""
+    parts = [_context(title, heading_path, before, after), _tag("selection", selection_html),
+             _tag("instruction", instruction)]
+    if knowledge:
+        parts.append(knowledge)
+    return "\n".join(parts)
+
+
+def ask_system(with_knowledge: bool) -> str:
+    """The Ask rules; with workspace knowledge in the message they include how to treat it."""
+    return f"{ASK_SYSTEM}\n{KNOWLEDGE_RULE}" if with_knowledge else ASK_SYSTEM
 
 
 def complete_message(title: str, heading_path: List[str], before: str, after: str) -> str:
