@@ -70,6 +70,16 @@ def test_reports_running_then_done_with_usage_and_finish_date():
     ]
 
 
+def test_a_proactive_row_is_created_running_so_only_its_end_is_reported():
+    reporter = FakeReporter()
+    pipeline = FakePipeline()
+    request = ClioRequest(requestId="row-1", docId="doc-1", projectId="proj-1", kind="proactive",
+                          agentId="agent-clio", actedFor="user-1", blockIds=["aaaaaaaaaaaa"])
+    run(pipeline, reporter, request)
+    assert pipeline.runs == ["row-1"]
+    assert reporter.reports == [("row-1", "agent-clio", DocassistReport(DocassistStatus.DONE, None, USAGE, NOW))]
+
+
 def test_a_pipeline_error_is_failed_with_its_reason_and_usage():
     reporter = FakeReporter()
     run(FakePipeline(error=ClioPipelineError("The writer model is unavailable", USAGE)), reporter)

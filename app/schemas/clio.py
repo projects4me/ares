@@ -1,7 +1,7 @@
 """
 The Clio intake contract and what a Clio run reports back.
 
-- ClioRequest: the body Gaia (core/services/LLM.php) POSTs to /clio/requests for a
+- ClioRequest / ClioIntakeRequest: the body Gaia (core/services/LLM.php) POSTs to /clio/requests for a
   Docassist row (Gaia Docs D-008) it accepted, with the acting agent's `modelConfig` and the
   project's AI `provider` (Projectai) as Gaia had them when it accepted the request (Clio D-007).
 - ClioOutcome / ClioUsage: what the Clio pipeline returns for one request.
@@ -27,18 +27,22 @@ MODEL_CONFIG_MAX = 4096  # characters of the modelConfig object as JSON; Clio re
 
 RecordId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ID_MAX)]
 
-BlockId = Annotated[str, StringConstraints(pattern=r"^[0-9a-z]{12}$")]
+BLOCK_ID_PATTERN = r"^[0-9a-z]{12}$"
+BlockId = Annotated[str, StringConstraints(pattern=BLOCK_ID_PATTERN)]
 
 
 class ClioRequest(BaseModel):
-    """One AI request on a doc: Gaia has recorded it as a Docassist row and checked access and limits."""
+    """One AI request on a doc: Gaia has recorded it as a Docassist row and checked access and limits.
+
+    A proactive one is built by Clio itself (services.clio_proactive_starter) after it created the row, with
+    blockIds the blocks it may act in; Gaia's intake (ClioIntakeRequest) never takes that kind."""
 
     model_config = ConfigDict(extra="forbid")
 
     requestId: RecordId
     docId: RecordId
     projectId: RecordId
-    kind: Literal["ask", "review"]
+    kind: Literal["ask", "review", "proactive"]
     prompt: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PROMPT_MAX)]] = None
     agentId: RecordId
     actedFor: RecordId
@@ -73,6 +77,12 @@ class ClioRequest(BaseModel):
                 f"agentId={self.agentId!r}, blockIds={len(self.blockIds or [])}, provider={self.provider!r})")
 
     __str__ = __repr__
+
+
+class ClioIntakeRequest(ClioRequest):
+    """What Gaia may POST to /clio/requests: an ask or a review. Proactive runs start in Clio, never from Gaia."""
+
+    kind: Literal["ask", "review"]
 
 
 class DocassistStatus(str, Enum):

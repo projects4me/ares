@@ -5,12 +5,15 @@ The ports a Clio run depends on, so the services never import a gateway or a mod
   pipeline issue) and returns how it ended, with what it spent.
 - DocassistReporter: writes a status update to the request's Docassist row as its agent
   (adapters.gaia_docassist.GaiaDocassistClient).
+- DocAISettings / ProactiveRowCreator: a doc's AI mode and opt-outs, and the proactive Docassist row,
+  for the proactive starter (adapters.gaia_doc_ai, adapters.gaia_docassist).
 """
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Optional, Protocol, Union
+from typing import TYPE_CHECKING, FrozenSet, Optional, Protocol, Union
 
 from app.schemas.clio import ClioOutcome, ClioRequest, ClioUsage, DocassistReport, ReportRefused, ReportStored
+from app.schemas.clio_proactive import RowCreated, RowRefused
 from app.schemas.grounding import GroundingResult
 
 
@@ -64,3 +67,20 @@ class SuggestionEvidenceSink(Protocol):
     (services.clio_evidence_counter.CountingEvidenceSink)."""
 
     def record(self, result: GroundingResult) -> None: ...
+
+
+class DocAISettings(Protocol):
+    """A doc's AI settings in Gaia, read as the ares service (adapters.gaia_doc_ai.GaiaDocAIClient)."""
+
+    async def ai_mode(self, doc_id: str) -> str:
+        """off, asked, mine or everywhere; off when Gaia hides the doc."""
+
+    async def opted_out(self, doc_id: str) -> FrozenSet[str]:
+        """The ids of the people who opted out of proactive AI on the doc."""
+
+
+class ProactiveRowCreator(Protocol):
+    """Creates the proactive Docassist row as the agent (adapters.gaia_docassist.GaiaDocassistClient)."""
+
+    async def create_proactive(self, doc_id: str, agent_id: str,
+                               requested_by: str) -> Union[RowCreated, RowRefused]: ...

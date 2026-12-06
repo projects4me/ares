@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.dependencies import get_clio_runner
-from app.schemas.clio import ClioRequest
+from app.schemas.clio import ClioIntakeRequest
 from app.services.clio_runner import ClioRunner, Submitted
 
 router = APIRouter(
@@ -22,7 +22,7 @@ router = APIRouter(
 
 
 @router.post("/requests", status_code=status.HTTP_202_ACCEPTED, response_class=Response)
-async def queue_request(request: ClioRequest,
+async def queue_request(request: ClioIntakeRequest,
                         runner: Optional[ClioRunner] = Depends(get_clio_runner)) -> Response:
     """Queue one Docassist request for Clio; a request id already queued is accepted again."""
     submitted = runner.submit(request) if runner else Submitted.NOT_RUNNING
