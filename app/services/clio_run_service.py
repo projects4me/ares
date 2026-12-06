@@ -2,7 +2,8 @@
 One Clio request from start to end, as its Docassist row sees it (Gaia Docs D-008):
 
 1. report `running`; when Gaia refuses it (the row is gone, or already stopped) or can't
-   be reached, the request is not run;
+   be reached, the request is not run. A proactive row is created running (Clio created it), so
+   this step is skipped for it;
 2. run the pipeline;
 3. report how it ended: `done`, `failed` with a reason, or `stopped` (also when Ares
    cancels the run, e.g. on shutdown), with the tokens and cost it spent and when it finished.
@@ -20,6 +21,7 @@ from typing import Callable
 
 from app.schemas.clio import (
     REASON_MAX, ClioOutcome, ClioRequest, ClioUsage, DocassistReport, DocassistStatus, ReportRefused)
+from app.schemas.clio_proactive import KIND_PROACTIVE
 from app.services.clio_ports import ClioPipeline, ClioPipelineError, DocassistReporter
 
 logger = logging.getLogger(__name__)
@@ -37,7 +39,8 @@ async def run_request(pipeline: ClioPipeline, reporter: DocassistReporter, reque
                       now: Callable[[], str] = utc_now) -> None:
     finished = False
     try:
-        if not await _report(reporter, request, DocassistReport(DocassistStatus.RUNNING)):
+        if request.kind != KIND_PROACTIVE and not await _report(reporter, request,
+                                                                DocassistReport(DocassistStatus.RUNNING)):
             logger.error("Clio request %s was not run; its Docassist row stays as Gaia has it", request.requestId)
             return
         try:

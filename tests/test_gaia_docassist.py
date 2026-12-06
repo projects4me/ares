@@ -9,9 +9,10 @@ import httpx
 import pytest
 
 from app.adapters.gaia_auth import AGENT_DELEGATION_GRANT, GaiaAuth
-from app.adapters.gaia_docassist import DELEGATION_SCOPE, GaiaDocassistClient
+from app.adapters.gaia_docassist import DELEGATION_SCOPE, PROACTIVE_SCOPE, GaiaDocassistClient
 from app.adapters.gaia_errors import GaiaAuthError, GaiaRequestRejected, GaiaUnavailable
 from app.schemas.clio import ClioUsage, DocassistReport, DocassistStatus, ReportRefused, ReportStored
+from app.schemas.clio_proactive import RowCreated, RowRefused
 
 BASE = "https://gaia.test"
 SECRET = "s3cret-value"
@@ -188,3 +189,44 @@ def test_one_ares_credential_serves_search_sync_and_the_delegation_grant(gaia, c
     assert delegation["grant_type"] == [AGENT_DELEGATION_GRANT]
     for form in (delegation, service):
         assert form["client_id"] == ["ares-client"] and form["client_secret"] == [SECRET]
+
+
+def test_creates_the_proactive_row_as_the_agent_with_its_own_scope(gaia, client):
+    gaia.responses.append((201, {"data": {"type": "docassist", "id": "row-9", "attributes": {"status": "running"}}}))
+    assert run(client.create_proactive("doc-1", "agent-clio", "user-1")) == RowCreated("row-9")
+    [post] = gaia.api_requests()
+    assert post.method == "POST" and post.url.path == "/api/v1/docassist"
+    assert json.loads(post.content) == {"data": {"type": "docassist", "attributes": {
+        "docId": "doc-1", "kind": "proactive", "requestedBy": "user-1"}}}
+    [form] = gaia.token_forms()
+    assert form["grant_type"] == [AGENT_DELEGATION_GRANT] and form["agent_id"] == ["agent-clio"]
+    assert form["scope"] == [PROACTIVE_SCOPE] == ["docassist.create"]
+
+
+def test_the_proactive_token_is_kept_apart_from_the_reporting_one(gaia, client):
+    gaia.responses.append((201, {"data": {"type": "docassist", "id": "row-9"}}))
+    gaia.responses.append((200, {"data": {"type": "docassist", "id": "row-9"}}))
+    run(client.create_proactive("doc-1", "agent-clio", "user-1"))
+    run(client.report("row-9", "agent-clio", DONE))
+    assert [f["scope"] for f in gaia.token_forms()] == [[PROACTIVE_SCOPE], [DELEGATION_SCOPE]]
+    assert "docassist.create" not in DELEGATION_SCOPE
+
+
+@pytest.mark.parametrize("status, detail, code", [
+    (422, "ai_mode: the doc's AI mode does not allow proactive runs.", "ai_mode"),
+    (422, "opted_out: the person has opted out of proactive AI on this doc.", "opted_out"),
+    (429, "budget_month: over the project's budget", "budget_month"),
+    (403, "Forbidden", ""),
+])
+def test_a_refused_proactive_row_is_a_result_with_gaias_code(gaia, client, status, detail, code):
+    gaia.responses.append((status, {"errors": [{"detail": detail}]}))
+    assert run(client.create_proactive("doc-1", "agent-clio", "user-1")) == RowRefused(status, code)
+
+
+def test_a_proactive_row_without_an_id_or_gaia_down_raises(gaia, client):
+    gaia.responses.append((201, {"data": {"type": "docassist"}}))
+    with pytest.raises(GaiaUnavailable):
+        run(client.create_proactive("doc-1", "agent-clio", "user-1"))
+    gaia.responses.append((503, {"errors": [{"detail": "down"}]}))
+    with pytest.raises(GaiaUnavailable):
+        run(client.create_proactive("doc-1", "agent-clio", "user-1"))

@@ -49,6 +49,7 @@ def test_a_request_already_queued_is_accepted_again(clio, runner):
 
 @pytest.mark.parametrize("change", [
     {"kind": "complete"},
+    {"kind": "proactive"},
     {"prompt": "   "},
     {"prompt": "x" * 20001},
     {"requestId": ""},
