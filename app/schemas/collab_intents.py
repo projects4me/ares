@@ -56,7 +56,7 @@ class Ready:
     """The server accepted the `hello`: the session, the user the agent acts for and the checkpoint taken."""
 
     session_id: str
-    acted_for: str
+    acted_for: Optional[str]  # None for an observe session
     checkpoint_version_id: Optional[str]
     limits: Limits
 

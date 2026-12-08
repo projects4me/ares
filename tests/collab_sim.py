@@ -46,6 +46,17 @@ def sim_dir() -> Optional[str]:
     return path if path and os.path.isfile(os.path.join(path, "package.json")) else None
 
 
+def sim_supports(scenario_field: str) -> bool:
+    """Whether the harness reads this scenario field (its serve script names it): newer scenario fields are probed
+    so the tests that need them skip on an older Hermes checkout instead of failing."""
+    path = os.path.join(sim_dir() or "", "scripts", "sim-serve", "serve.js")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return f"scenario.{scenario_field}" in handle.read()
+    except OSError:
+        return False
+
+
 def skip_reason() -> str:
     return (f"{ENV_DIR} is not set to the hermes collab folder (the one with `npm run sim:serve`); "
             f"see the Ares README, section Collab simulation tests")
