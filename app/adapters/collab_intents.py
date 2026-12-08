@@ -41,8 +41,11 @@ DEFAULT_HELLO_TIMEOUT_SECONDS = 30.0
 # Feed frames (a snapshot of a large doc) may be far larger than what an agent may send.
 MAX_RECEIVE_BYTES = 32 * 1024 * 1024
 STOP_CLOSE_TIMEOUT_SECONDS = 5.0
+OBSERVE_HEARTBEAT_SECONDS = 30.0  # a half-open observe socket closes instead of waiting forever
 
 TokenSource = Callable[[str], Awaitable[str]]
+# Hears a feed frame (`snapshot` or `changes`) and the view it was applied to.
+FeedListener = Callable[[dict, DocView], None]
 
 
 @dataclass
@@ -79,27 +82,46 @@ class CollabIntentsClient:
     async def open(self, doc_id: str, request_id: str, agent_id: str) -> "CollabIntentsSession":
         if not doc_id or not request_id or not agent_id:
             raise ValueError("doc_id, request_id and agent_id are required")
+        session = await self._hello(agent_id, {"docId": doc_id, "requestId": request_id})
+        logger.info("collab: agent session %s ready on doc %s (request %s)", session.ready.session_id, doc_id,
+                    request_id)
+        return session
+
+    async def observe(self, doc_id: str, agent_id: str,
+                      on_feed: Optional["FeedListener"] = None) -> "CollabIntentsSession":
+        """A read-only observe session (§1.12, Hermes D-036): `hello` with observe and no requestId. on_feed hears
+        every `snapshot` and `changes` frame once the view applied it, from the first snapshot on."""
+        if not doc_id or not agent_id:
+            raise ValueError("doc_id and agent_id are required")
+        session = await self._hello(agent_id, {"observe": True, "docId": doc_id}, on_feed,
+                                    heartbeat=OBSERVE_HEARTBEAT_SECONDS)
+        logger.info("collab: observe session %s ready on doc %s", session.ready.session_id, doc_id)
+        return session
+
+    async def _hello(self, agent_id: str, fields: dict,
+                     on_feed: Optional["FeedListener"] = None,
+                     heartbeat: Optional[float] = None) -> "CollabIntentsSession":
         token = await self._token_source(agent_id)
         if self._http is None:
             self._http = aiohttp.ClientSession()
         try:
-            ws = await self._http.ws_connect(self._url, max_msg_size=MAX_RECEIVE_BYTES, autoping=True)
+            ws = await self._http.ws_connect(self._url, max_msg_size=MAX_RECEIVE_BYTES, autoping=True,
+                                                heartbeat=heartbeat)
         except (aiohttp.ClientError, OSError) as error:
             logger.warning("collab: intents connection failed (%s)", type(error).__name__)
             raise errors.SessionClosed(None, "The collab server could not be reached") from error
-        session = CollabIntentsSession(ws)
+        session = CollabIntentsSession(ws, on_feed)
         await session.hello({"type": "hello", "protocolVersion": PROTOCOL_VERSION, "schemaVersion": SCHEMA_VERSION,
-                             "docId": doc_id, "requestId": request_id, "token": token}, self._hello_timeout)
-        logger.info("collab: agent session %s ready on doc %s (request %s)", session.ready.session_id, doc_id,
-                    request_id)
+                             **fields, "token": token}, self._hello_timeout)
         return session
 
 
 class CollabIntentsSession:
     """One agent session: the socket, its reader, the requests waiting for an answer and the event queue."""
 
-    def __init__(self, ws: aiohttp.ClientWebSocketResponse):
+    def __init__(self, ws: aiohttp.ClientWebSocketResponse, on_feed: Optional[FeedListener] = None):
         self._ws = ws
+        self._on_feed = on_feed
         self._view = DocView()
         self._ready: Optional[Ready] = None
         self._opened: Optional[asyncio.Future] = None
@@ -374,10 +396,12 @@ class CollabIntentsSession:
         if self._opened is not None and not self._opened.done() and self._ready is not None:
             self._opened.set_result(None)
         self._wake_update_waiters()
+        self._hand_on_feed(frame)
 
     def _on_changes(self, frame: dict) -> None:
         if self._view.apply_changes(frame):
             self._wake_update_waiters()
+            self._hand_on_feed(frame)
         else:
             logger.warning("collab: agent session %s feed seq gap at %s; waiting for a snapshot",
                            self._session_id(), frame.get("seq"))
@@ -446,6 +470,14 @@ class CollabIntentsSession:
         self._events.put_nowait(self._closed_event)
 
     # --- helpers --------------------------------------------------------------------------------------------
+
+    def _hand_on_feed(self, frame: dict) -> None:
+        if self._on_feed is None:
+            return
+        try:
+            self._on_feed(frame, self._view)
+        except Exception as error:  # noqa: BLE001 - a listener's failure must not end the reader
+            logger.warning("collab: session %s feed listener failed (%s)", self._session_id(), type(error).__name__)
 
     def _closing_error(self, code: Optional[int], reason: str) -> Optional[errors.CollabError]:
         """What the session closed with: nothing after `stopped` (its reason says why), else the last error frame

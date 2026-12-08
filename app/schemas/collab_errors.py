@@ -63,6 +63,22 @@ class TooManySessions(CollabError):
     code = "too_many_sessions"
 
 
+class AiModeRefused(CollabError):
+    """An observe `hello` on a doc whose aiMode is not a proactive one (§1.12); details.aiMode says which."""
+
+    code = "ai_mode"
+
+    @property
+    def ai_mode(self) -> Optional[str]:
+        return self.details.get("aiMode")
+
+
+class ReadOnly(CollabError):
+    """A write from an observe session (§1.12)."""
+
+    code = "read_only"
+
+
 class Stale(CollabError):
     """The read set no longer matches; changed names the blocks to read again."""
 
@@ -143,8 +159,8 @@ class SessionClosed(CollabError):
 ERRORS_BY_CODE: Dict[str, Type[CollabError]] = {
     cls.code: cls for cls in (
         BadMessage, ProtocolVersionMismatch, SchemaVersionMismatch, Unauthenticated, Forbidden, RequestMismatch,
-        DocLocked, NoWriter, TooManySessions, Stale, UnknownBlock, Conflict, LeaseConflict, InvalidContent,
-        TooLarge, TooManyPending, RateLimited, NotFound, CheckpointFailed, InternalError,
+        DocLocked, NoWriter, TooManySessions, AiModeRefused, ReadOnly, Stale, UnknownBlock, Conflict, LeaseConflict,
+        InvalidContent, TooLarge, TooManyPending, RateLimited, NotFound, CheckpointFailed, InternalError,
     )
 }
 

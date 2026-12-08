@@ -75,6 +75,10 @@ typing while Clio works, a fake streaming model and a fake Docassist reporter. T
 
    Without it, the run reports the module as skipped with that reason.
 
+`tests/test_clio_collab_watch_simulation.py` runs the proactive watch and observe gateways the same way (a ping on
+a person's edit, authored changes on an observe session, the idle close, the `ai_mode` refusal). It also needs a
+harness that lets a scenario set the doc's `aiMode`, and skips with that reason on an older Hermes checkout.
+
 Each scenario starts its own harness process on a free loopback port (about two seconds each) and checks the final
 doc the harness prints plus what was reported to the Docassist row (status, reason, usage). Prompts, tokens and doc
 content are never logged. Support code (harness process, connector, fake model and reporter): `tests/collab_sim.py`.
