@@ -99,6 +99,42 @@ class ValidateResult:
 
 
 @dataclass(frozen=True)
+class ClaimSource:
+    type: str  # "doc" | "issue" | ...
+    id: str
+    project_id: str = ""
+    field: str = ""
+    offset_start: Optional[int] = None
+    offset_end: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class ConflictSide:
+    role: str  # "claim" | "fact"
+    predicate: str
+    value: dict
+    source: Optional[ClaimSource] = None  # claim sides
+    quote: str = ""  # claim sides
+    evidence: List[Evidence] = field(default_factory=list)  # fact sides
+
+
+@dataclass(frozen=True)
+class Conflict:
+    kind: str  # "claim_vs_fact" | "claim_vs_claim"
+    subject: str
+    predicate: str
+    sides: List[ConflictSide]
+    possibly_stale: bool = False
+
+
+@dataclass(frozen=True)
+class ConflictsResult:
+    subject: str
+    conflicts: List[Conflict]
+    truncated: bool = False
+
+
+@dataclass(frozen=True)
 class Unavailable:
     """The knowledge could not be had; reason is a short code, never content."""
     reason: str
@@ -106,3 +142,4 @@ class Unavailable:
 
 FactsAnswer = Union[FactsResult, Unavailable]
 ValidateAnswer = Union[ValidateResult, Unavailable]
+ConflictsAnswer = Union[ConflictsResult, Unavailable]

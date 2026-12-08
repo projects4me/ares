@@ -60,6 +60,7 @@ class FakeMnemosyne:
         # repository -> the people who see it; SECRET_REPO is Ana's only.
         self.viewers = viewers if viewers is not None else {REPO: {"user-7", "user-8"}, SECRET_REPO: {"user-8"}}
         self.stale = stale
+        self.conflicts: List[dict] = []  # answered for model:Workspace
         self.fail_with: Union[None, int, str] = None
         self.delay = 0.0
         self.requests: List[tuple] = []
@@ -123,10 +124,21 @@ class FakeMnemosyne:
         return web.json_response({"subject": subject, "status": "ok", "valid": not violations,
                                   "violations": violations, "index": index, "stale": stale})
 
+    async def _conflicts(self, request: web.Request) -> web.Response:
+        self.requests.append(("GET", request.path, dict(request.query), dict(request.headers)))
+        failure = await self._failure()
+        if failure:
+            return failure
+        subject = request.query.get("subject", "")
+        conflicts = self.conflicts if subject in ("Workspace", "model:Workspace") else []
+        return web.json_response({"subject": subject, "status": "ok", "conflicts": conflicts, "truncated": False,
+                                  "index": [], "stale": False})
+
     async def __aenter__(self) -> "FakeMnemosyne":
         app = web.Application()
         app.router.add_get("/facts", self._facts)
         app.router.add_post("/validate", self._validate)
+        app.router.add_get("/conflicts", self._conflicts)
         self._runner = web.AppRunner(app)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)

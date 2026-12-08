@@ -2,6 +2,7 @@
 Mnemosyne gateway for Clio (Clio D-005; contract: mnemosyne/docs/contract.md):
 
 - facts(subject, acted_for, agent_id, repository=None): GET /facts
+- conflicts(subject, acted_for, agent_id, repository=None): GET /conflicts
 - validate(draft, acted_for, agent_id, subject=None, repository=None): POST /validate
 
 The bearer is the agent's delegated token (a token source, adapters.gaia_docassist
@@ -23,6 +24,7 @@ from typing import Awaitable, Callable, List, Optional
 import httpx
 
 from app.schemas.knowledge import (
+    ClaimSource, Conflict, ConflictSide, ConflictsAnswer, ConflictsResult,
     Convention, Evidence, Exception_, Fact, FactsAnswer, FactsResult, IndexEntry, Position, Unavailable,
     ValidateAnswer, ValidateResult, Violation,
 )
@@ -83,6 +85,23 @@ class MnemosyneClient:
             return body
         try:
             return _validate(body)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return self._unavailable("bad_answer")
+
+    async def conflicts(self, subject: str, acted_for: str, agent_id: str,
+                        repository: Optional[str] = None) -> ConflictsAnswer:
+        if not _present(acted_for):
+            return self._unavailable("missing_acted_for")
+        if not (subject or "").strip():
+            return self._unavailable("missing_subject")
+        params = {"subject": subject, "actedFor": acted_for}
+        if repository:
+            params["repository"] = repository
+        body = await self._call("GET", "/conflicts", agent_id, params=params)
+        if isinstance(body, Unavailable):
+            return body
+        try:
+            return _conflicts(body)
         except (KeyError, TypeError, ValueError, AttributeError):
             return self._unavailable("bad_answer")
 
@@ -189,3 +208,28 @@ def _validate(body: dict) -> ValidateResult:
             _evidence(v.get("evidence"))))
     return ValidateResult(body.get("subject"), status, valid, violations, _index(body.get("index")),
                           _bool(body["stale"]))
+
+
+def _int_or_none(value) -> Optional[int]:
+    return None if value is None else int(value)
+
+
+def _side(s: dict) -> ConflictSide:
+    source = s.get("source")
+    claim = None if not source else ClaimSource(
+        str(source["type"]), str(source["id"]), str(source.get("projectId") or ""), str(source.get("field") or ""),
+        _int_or_none(source.get("offsetStart")), _int_or_none(source.get("offsetEnd")))
+    value = s.get("value") or {}
+    if not isinstance(value, dict):
+        raise ValueError("value")
+    return ConflictSide(s["role"], s["predicate"], value, claim, str(s.get("quote") or ""),
+                        _evidence(s.get("evidence")))
+
+
+def _conflicts(body: dict) -> ConflictsResult:
+    status = body["status"]
+    if status not in ("ok", "not_found"):
+        raise ValueError(status)
+    conflicts = [Conflict(c["kind"], c["subject"], c["predicate"], [_side(s) for s in _list(c["sides"])],
+                          _bool(c.get("possiblyStale", False))) for c in _list(body.get("conflicts"))]
+    return ConflictsResult(body["subject"], conflicts, _bool(body.get("truncated", False)))
