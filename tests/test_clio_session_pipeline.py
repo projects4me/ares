@@ -12,7 +12,7 @@ from app.schemas.collab_intents import Closed, Stopped
 from app.services.clio_ports import ClioPipelineError
 from app.services.clio_session_pipeline import CollabClioPipeline
 from app.services.clio_usage import UsageMeter
-from app.services.clio_settings import (VALIDATOR, WRITER, ClioSettings, ModelPrice, settings_for_agent,
+from app.services.clio_settings import (GATE, VALIDATOR, WRITER, ClioSettings, ModelPrice, settings_for_agent,
                                         settings_from_env)
 
 REQUEST = ClioRequest(requestId="req-1", docId="doc-1", projectId="p", kind="ask", prompt="secret prompt",
@@ -317,7 +317,7 @@ def test_models_per_role_fall_back_to_model_then_env():
     got = settings_for_agent({"model": "agent-model", "models": {"writer": " w1 ", "validator": "", "gate": "g"}},
                              base)
     assert (got.model_for(WRITER), got.model_for(VALIDATOR)) == ("w1", "agent-model")
-    assert "gate" not in got.models
+    assert got.model_for(GATE) == "g"
     got = settings_for_agent({"models": {"validator": "v1"}}, base)
     assert (got.model_for(WRITER), got.model_for(VALIDATOR)) == ("env-model", "v1")
     for bad in ({"models": "w1"}, {"models": {"writer": 5}}, {"models": None}):

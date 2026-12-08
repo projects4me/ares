@@ -4,8 +4,9 @@ feed before its one retry, and the per-model prices that turn tokens into a cost
 
 Where Clio D-001 and D-007 say, they come from the agent's `modelConfig`, which Gaia sends with the request:
 `model` and `maxTokens`, and `models` with a model per role (`writer`: the ask and review answer; `validator`: the
-grounding rewrite). A role's model is `models.<role>`, else `model`, else CLIO_MODEL, else the adapter's default; a
-missing or invalid key falls back that way. The retry wait and the prices are env only.
+grounding rewrite; `gate`: the proactive gate's decision, D-004). A role's model is `models.<role>`, else `model`,
+else CLIO_MODEL, else the adapter's default; a missing or invalid key falls back that way. The retry wait and the
+prices are env only.
 
 Env:
 - CLIO_MODEL: the model of the run's calls (default: the adapter's own)
@@ -23,7 +24,8 @@ from typing import Any, Dict, Mapping, Optional
 
 WRITER = "writer"
 VALIDATOR = "validator"
-ROLES = (WRITER, VALIDATOR)
+GATE = "gate"
+ROLES = (WRITER, VALIDATOR, GATE)
 
 logger = logging.getLogger(__name__)
 MAX_MODEL_NAME = 200
