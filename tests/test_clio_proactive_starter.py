@@ -72,13 +72,15 @@ class FakePipeline(ClioPipeline):
 def make_trigger(blocks=None):
     return ProactiveTrigger("doc-1", "proj-1", "agent-clio", "me",
                             blocks or {MINE: frozenset({"me"}), THEIRS: frozenset({"colleague"})},
-                            model_config={"model": "m"}, provider="anthropic")
+                            model_config={"model": "m"}, provider="anthropic",
+                            block_hashes={MINE: "h-mine", THEIRS: "h-theirs"})
 
 
 def start(settings=None, rows=None, reporter=None, submit=None, trigger=None):
     submitted = []
 
-    def default_submit(request):
+    def default_submit(request, **options):
+        assert options == {"announce_running": False}  # Gaia created the row running
         submitted.append(request)
         return Submitted.QUEUED
 
@@ -108,6 +110,7 @@ def test_mine_queues_a_run_limited_to_the_persons_blocks_under_the_rows_id():
     assert result == ProactiveStarted("row-1")
     assert rows.created == [("doc-1", "agent-clio", "me")]
     assert (request.requestId, request.kind, request.blockIds) == ("row-1", "proactive", [MINE])
+    assert request.blockHashes == {MINE: "h-mine"}
     assert (request.docId, request.projectId, request.agentId, request.actedFor) == \
         ("doc-1", "proj-1", "agent-clio", "me")
     assert request.modelConfig == {"model": "m"} and request.provider == "anthropic" and request.prompt is None
@@ -145,7 +148,7 @@ def test_a_busy_runner_closes_the_row_as_failed():
 
 
 def test_a_runner_that_raises_closes_the_row_and_does_not_raise():
-    def broken_submit(request):
+    def broken_submit(request, **options):
         raise RuntimeError("runner stopped")
 
     reporter = FakeReporter()

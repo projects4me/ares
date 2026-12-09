@@ -57,8 +57,8 @@ class FakePipeline(ClioPipeline):
         return self.outcome
 
 
-def run(pipeline, reporter, request=None):
-    asyncio.run(run_request(pipeline, reporter, request or make_request(), now=lambda: NOW))
+def run(pipeline, reporter, request=None, **options):
+    asyncio.run(run_request(pipeline, reporter, request or make_request(), now=lambda: NOW, **options))
 
 
 def test_reports_running_then_done_with_usage_and_finish_date():
@@ -70,14 +70,22 @@ def test_reports_running_then_done_with_usage_and_finish_date():
     ]
 
 
-def test_a_proactive_row_is_created_running_so_only_its_end_is_reported():
+def test_a_row_created_running_is_not_announced_so_only_its_end_is_reported():
     reporter = FakeReporter()
     pipeline = FakePipeline()
     request = ClioRequest(requestId="row-1", docId="doc-1", projectId="proj-1", kind="proactive",
                           agentId="agent-clio", actedFor="user-1", blockIds=["aaaaaaaaaaaa"])
-    run(pipeline, reporter, request)
+    run(pipeline, reporter, request, announce_running=False)
     assert pipeline.runs == ["row-1"]
     assert reporter.reports == [("row-1", "agent-clio", DocassistReport(DocassistStatus.DONE, None, USAGE, NOW))]
+
+
+def test_a_proactive_request_is_announced_unless_the_caller_says_not_to():
+    reporter = FakeReporter()
+    request = ClioRequest(requestId="row-1", docId="doc-1", projectId="proj-1", kind="proactive",
+                          agentId="agent-clio", actedFor="user-1", blockIds=["aaaaaaaaaaaa"])
+    run(FakePipeline(), reporter, request)
+    assert reporter.reports[0][2] == DocassistReport(DocassistStatus.RUNNING)
 
 
 def test_a_pipeline_error_is_failed_with_its_reason_and_usage():

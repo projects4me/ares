@@ -15,7 +15,6 @@ or cancellation cancels the stream so no half answer is left. Prompts, answers a
 import asyncio
 import contextlib
 import logging
-import re
 import uuid
 from typing import List, Optional
 
@@ -31,6 +30,7 @@ from app.services.clio_subjects import extract_subjects
 from app.services.clio_ports import ClioPipelineError, DocTitleSource
 from app.services.clio_title import read_title
 from app.services.clio_work import ClioWork
+from app.services.model_output import unfence
 from app.services.prosemirror_html import html_to_nodes
 
 logger = logging.getLogger(__name__)
@@ -38,9 +38,6 @@ logger = logging.getLogger(__name__)
 SELECTION_GONE = "selection_gone"
 REPLACED_REASON = "Replaced by the answer above"
 REJECTED = "rejected"
-
-_FENCE_OPEN = re.compile(r"^\s*```[a-zA-Z]*[ \t]*\n?")
-_FENCE_CLOSE = re.compile(r"\n?```\s*$")
 
 # How one attempt ended.
 _ANSWERED, _REJECTED, _LEASE_ENDED = "answered", "rejected", "lease_ended"
@@ -87,7 +84,7 @@ class ClioAskHandler:
                 return outcome
             if outcome == _LEASE_ENDED:
                 return outcome
-            nodes = html_to_nodes(_unfence(html, final=True))
+            nodes = html_to_nodes(unfence(html, final=True))
             if not nodes:
                 await work.session.stream_cancel(stream_id)
                 return _ANSWERED
@@ -139,7 +136,7 @@ class ClioAskHandler:
             async for delta in deltas:
                 text += delta
                 html[:] = [text]
-                nodes = html_to_nodes(_unfence(text, final=False), partial=True)
+                nodes = html_to_nodes(unfence(text, final=False), partial=True)
                 if nodes and nodes != sent:
                     sent = nodes
                     await work.session.stream_update(stream_id, nodes)
@@ -150,7 +147,7 @@ class ClioAskHandler:
         """Validates the finished answer with the stream still open; a rewrite replaces the block's content."""
         if self._grounding is None:
             return
-        answer = _unfence(text, final=True)
+        answer = unfence(text, final=True)
         if not html_to_nodes(answer):
             return
         checked = await self._grounding.check(answer, knowledge, work.request.actedFor, work.request.agentId,
@@ -182,9 +179,3 @@ def _ending(event, stream: StreamStarted) -> Optional[str]:
             and event.state == REJECTED:
         return _REJECTED
     return None
-
-
-def _unfence(text: str, final: bool) -> str:
-    """The reply without a Markdown code fence around it; the opening one while it is still being written."""
-    text = _FENCE_OPEN.sub("", text, count=1)
-    return _FENCE_CLOSE.sub("", text, count=1) if final else text
