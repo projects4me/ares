@@ -140,6 +140,13 @@ class Unavailable:
     reason: str
 
 
+@dataclass(frozen=True)
+class LearnStored:
+    """Mnemosyne took the outcome (202); duplicate is true when it had the same one already."""
+    duplicate: bool = False
+
+
 FactsAnswer = Union[FactsResult, Unavailable]
+LearnAnswer = Union[LearnStored, Unavailable]
 ValidateAnswer = Union[ValidateResult, Unavailable]
 ConflictsAnswer = Union[ConflictsResult, Unavailable]
