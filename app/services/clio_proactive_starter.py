@@ -7,7 +7,8 @@ and gate) calls:
 3. create the proactive Docassist row as the agent, for the person whose edit triggered it; a refusal
    (mode, opt-out, a 429 budget, the agent's rights) means no run;
 4. queue the run on the Clio runner under that row's id, with the allowed blocks, so it goes through the
-   same run path as an asked request (collab session, status and usage reported on the row, aa-5317).
+   same run path as an asked request (collab session, status and usage reported on the row, aa-5317), but
+   without the `running` report: Gaia created the row running.
    When the runner can't take it, the row is reported failed straight away, so it does not stay running.
 
 Nothing here raises to the trigger: a Gaia failure is logged (type only) and the run does not start.
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 BUSY_REASON = "Clio was too busy to run it"
 
-Submit = Callable[[ClioRequest], Submitted]
+Submit = Callable[..., Submitted]  # ClioRunner.submit: (request, announce_running=...)
 
 
 class ProactiveStarter:
@@ -68,7 +69,10 @@ class ProactiveStarter:
         try:
             request = ClioRequest(requestId=row.request_id, docId=trigger.doc_id, projectId=trigger.project_id,
                                   kind=KIND_PROACTIVE, agentId=trigger.agent_id, actedFor=trigger.triggered_by,
-                                  blockIds=list(decision.block_ids), modelConfig=trigger.model_config,
+                                  blockIds=list(decision.block_ids),
+                                  blockHashes={block_id: trigger.block_hashes[block_id] for block_id
+                                               in decision.block_ids if block_id in trigger.block_hashes},
+                                  modelConfig=trigger.model_config,
                                   provider=trigger.provider)
         except ValidationError as e:
             await self._close_row(row.request_id, trigger.agent_id, "Clio could not build the run")
@@ -76,7 +80,8 @@ class ProactiveStarter:
                          e.error_count())
             return ProactiveNotStarted(NOT_STARTED_REFUSED, "invalid")
         try:
-            submitted = self._submit(request)
+            # Gaia created the row running, so the run reports only how it ended.
+            submitted = self._submit(request, announce_running=False)
         except Exception as e:
             logger.error("Could not queue proactive run %s: %s", row.request_id, type(e).__name__)
             submitted = None

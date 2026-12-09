@@ -23,19 +23,22 @@ PROMPT_MAX = 20000
 REASON_MAX = 500
 BLOCK_IDS_MAX = 50
 PROVIDER_MAX = 50  # Projectai.provider is varchar(50)
+HASH_MAX = 128
 MODEL_CONFIG_MAX = 4096  # characters of the modelConfig object as JSON; Clio reads three small keys from it
 
 RecordId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ID_MAX)]
 
 BLOCK_ID_PATTERN = r"^[0-9a-z]{12}$"
 BlockId = Annotated[str, StringConstraints(pattern=BLOCK_ID_PATTERN)]
+BlockHash = Annotated[str, StringConstraints(min_length=1, max_length=HASH_MAX)]
 
 
 class ClioRequest(BaseModel):
     """One AI request on a doc: Gaia has recorded it as a Docassist row and checked access and limits.
 
     A proactive one is built by Clio itself (services.clio_proactive_starter) after it created the row, with
-    blockIds the blocks it may act in; Gaia's intake (ClioIntakeRequest) never takes that kind."""
+    blockIds the blocks it may act in and blockHashes the hash of each as the trigger saw it (the run ends with
+    no suggestion when a block changed since); Gaia's intake (ClioIntakeRequest) never takes that kind."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -47,6 +50,7 @@ class ClioRequest(BaseModel):
     agentId: RecordId
     actedFor: RecordId
     blockIds: Optional[Annotated[list[BlockId], Field(max_length=BLOCK_IDS_MAX)]] = None
+    blockHashes: Optional[Annotated[Dict[BlockId, BlockHash], Field(max_length=BLOCK_IDS_MAX)]] = None
     # Clio D-007: the agent's runtime config (Clio validates its keys and falls back to env) and the
     # project's provider; both optional, so a Gaia that does not send them yet still gets the env settings.
     modelConfig: Optional[Dict[str, Any]] = None
@@ -69,6 +73,12 @@ class ClioRequest(BaseModel):
     def _selection_only_on_ask(self):
         if self.blockIds and self.kind == "review":
             raise ValueError("blockIds is only accepted on kind ask")
+        return self
+
+    @model_validator(mode="after")
+    def _hashes_only_on_proactive(self):
+        if self.blockHashes is not None and self.kind != "proactive":
+            raise ValueError("blockHashes is only accepted on kind proactive")
         return self
 
     def __repr__(self) -> str:

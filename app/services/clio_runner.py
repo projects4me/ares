@@ -3,7 +3,8 @@ The Clio request queue: accepted requests wait in one bounded async queue and a 
 workers run them, one run per request id.
 
 submit() never waits: it queues the request, or says the queue is full or the runner is
-not running, so the caller can answer at once (202 or 503). A request id already waiting
+not running, so the caller can answer at once (202 or 503). Its keyword options (announce_running)
+are passed on to the run. A request id already waiting
 or running is accepted again without a second run, so Gaia may safely retry. stop()
 cancels the runs in progress (each reports itself stopped) and hands each waiting one
 to on_dropped (which reports it stopped too).
@@ -12,7 +13,7 @@ to on_dropped (which reports it stopped too).
 import asyncio
 import logging
 from enum import Enum
-from typing import Awaitable, Callable, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from app.schemas.clio import ClioRequest
 
@@ -20,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 STOP_DEADLINE_SECONDS = 15.0
 
-Run = Callable[[ClioRequest], Awaitable[None]]
+Run = Callable[..., Awaitable[None]]  # (request, **options)
+Dropped = Callable[[ClioRequest], Awaitable[None]]
 
 
 class Submitted(str, Enum):
@@ -34,11 +36,11 @@ class ClioRunner:
     """Owns which Clio requests wait and the workers that run them."""
 
     def __init__(self, run: Run, max_size: int, concurrency: int,
-                 on_dropped: Optional[Run] = None, close: Optional[Callable[[], Awaitable[None]]] = None):
+                 on_dropped: Optional[Dropped] = None, close: Optional[Callable[[], Awaitable[None]]] = None):
         self._run = run
         self._on_dropped = on_dropped
         self._close = close
-        self._queue: "asyncio.Queue[ClioRequest]" = asyncio.Queue(max_size)
+        self._queue: "asyncio.Queue[Tuple[ClioRequest, Dict[str, Any]]]" = asyncio.Queue(max_size)
         self._concurrency = concurrency
         self._known: Set[str] = set()
         self._workers: List[asyncio.Task] = []
@@ -60,7 +62,7 @@ class ClioRunner:
         self._workers = []
         dropped = []
         while not self._queue.empty():
-            dropped.append(self._queue.get_nowait())
+            dropped.append(self._queue.get_nowait()[0])
             self._queue.task_done()
         self._known.clear()
         if dropped:
@@ -83,13 +85,13 @@ class ClioRunner:
             if isinstance(result, Exception):
                 logger.error("Could not drop Clio request %s: %s", request.requestId, type(result).__name__)
 
-    def submit(self, request: ClioRequest) -> Submitted:
+    def submit(self, request: ClioRequest, **options: Any) -> Submitted:
         if not self._workers:
             return Submitted.NOT_RUNNING
         if request.requestId in self._known:
             return Submitted.ALREADY_QUEUED
         try:
-            self._queue.put_nowait(request)
+            self._queue.put_nowait((request, options))
         except asyncio.QueueFull:
             logger.warning("The Clio queue is full; request %s is refused", request.requestId)
             return Submitted.FULL
@@ -102,9 +104,9 @@ class ClioRunner:
 
     async def _work(self) -> None:
         while True:
-            request = await self._queue.get()
+            request, options = await self._queue.get()
             try:
-                await self._run(request)
+                await self._run(request, **options)
             except asyncio.CancelledError:
                 raise
             except Exception as e:

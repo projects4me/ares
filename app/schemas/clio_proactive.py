@@ -37,7 +37,8 @@ class ProactiveTrigger:
     """One edit Clio would act on by itself.
 
     blocks maps each block id the run would act in to the people who wrote it; an empty set means the
-    author is unknown, and such a block is never acted in (the policy fails closed)."""
+    author is unknown, and such a block is never acted in (the policy fails closed). block_hashes holds each
+    block's hash as the trigger saw it; the run acts only in blocks that still have it."""
 
     doc_id: str
     project_id: str
@@ -46,6 +47,7 @@ class ProactiveTrigger:
     blocks: Mapping[str, FrozenSet[str]]
     model_config: Optional[Dict[str, Any]] = None
     provider: Optional[str] = None
+    block_hashes: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

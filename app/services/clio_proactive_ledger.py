@@ -23,6 +23,8 @@ MAX_REJECTED_TITLES = 200
 class _Open:
     person: str
     deadline: datetime
+    title: str = ""
+    block_id: Optional[str] = None
 
 
 @dataclass
@@ -30,7 +32,8 @@ class _DocState:
     touched: datetime
     open: Dict[str, _Open] = field(default_factory=dict)
     paused_until: Optional[datetime] = None
-    rejected_titles: Dict[str, None] = field(default_factory=dict)  # insertion order: oldest first
+    # normalised title -> (title, the block it targeted); insertion order: oldest first
+    rejected_titles: Dict[str, Tuple[str, Optional[str]]] = field(default_factory=dict)
 
 
 def _utc_now() -> datetime:
@@ -56,22 +59,24 @@ class ProactiveLedger:
             return self._count(state, person) < limit
 
     def try_add(self, doc_id: str, person: str, suggestion_id: str, expiry_minutes: int,
-                limit: int) -> Optional[datetime]:
-        """Checks the person's limit and records the suggestion in one step; None when there is no room."""
+                limit: int, title: str = "", block_id: Optional[str] = None) -> Optional[datetime]:
+        """Checks the person's limit and records the suggestion (with its section title and target block, for
+        open_sections) in one step; None when there is no room."""
         with self._lock:
             state = self._state(doc_id, create=False)
             if state is not None and suggestion_id in state.open:
                 return state.open[suggestion_id].deadline
             if self._count(state, person) >= limit:
                 return None
-            return self._add(doc_id, person, suggestion_id, expiry_minutes)
+            return self._add(doc_id, person, suggestion_id, expiry_minutes, title, block_id)
 
-    def add(self, doc_id: str, person: str, suggestion_id: str, expiry_minutes: int) -> datetime:
+    def add(self, doc_id: str, person: str, suggestion_id: str, expiry_minutes: int, title: str = "",
+            block_id: Optional[str] = None) -> datetime:
         """Records an open suggestion; returns its expiry deadline (created + expiry_minutes).
 
         Idempotent: an id already open keeps its first person and deadline."""
         with self._lock:
-            return self._add(doc_id, person, suggestion_id, expiry_minutes)
+            return self._add(doc_id, person, suggestion_id, expiry_minutes, title, block_id)
 
     def decide(self, doc_id: str, suggestion_id: str) -> bool:
         """A suggestion was accepted, rejected or expired: frees its slot. False if it was not open."""
@@ -107,16 +112,29 @@ class ProactiveLedger:
             state = self._state(doc_id, create=False)
             return state is not None and state.paused_until is not None and state.paused_until > self._clock()
 
-    def reject_title(self, doc_id: str, title: str) -> None:
+    def open_sections(self, doc_id: str) -> List[Tuple[str, Optional[str]]]:
+        """(title, target block) of the doc's open suggestions that have a title, oldest deadline first."""
+        with self._lock:
+            state = self._state(doc_id, create=False)
+            items = sorted(state.open.values(), key=lambda item: item.deadline) if state else []
+            return [(item.title, item.block_id) for item in items if item.title]
+
+    def reject_title(self, doc_id: str, title: str, block_id: Optional[str] = None) -> None:
         key = self._normalise(title)
         if not key:
             return
         with self._lock:
             state = self._state(doc_id)
             state.rejected_titles.pop(key, None)
-            state.rejected_titles[key] = None
+            state.rejected_titles[key] = (title, block_id)
             while len(state.rejected_titles) > MAX_REJECTED_TITLES:
                 del state.rejected_titles[next(iter(state.rejected_titles))]
+
+    def rejected_sections(self, doc_id: str) -> List[Tuple[str, Optional[str]]]:
+        """(title, target block) of the sections people rejected in the doc, oldest first."""
+        with self._lock:
+            state = self._state(doc_id, create=False)
+            return list(state.rejected_titles.values()) if state else []
 
     def is_rejected_title(self, doc_id: str, title: str) -> bool:
         with self._lock:
@@ -131,13 +149,14 @@ class ProactiveLedger:
     def _count(state: Optional[_DocState], person: str) -> int:
         return 0 if state is None else sum(1 for item in state.open.values() if item.person == person)
 
-    def _add(self, doc_id: str, person: str, suggestion_id: str, expiry_minutes: int) -> datetime:
+    def _add(self, doc_id: str, person: str, suggestion_id: str, expiry_minutes: int, title: str = "",
+             block_id: Optional[str] = None) -> datetime:
         state = self._state(doc_id)
         existing = state.open.get(suggestion_id)
         if existing is not None:
             return existing.deadline
         deadline = self._clock() + timedelta(minutes=expiry_minutes)
-        state.open[suggestion_id] = _Open(person, deadline)
+        state.open[suggestion_id] = _Open(person, deadline, title, block_id)
         return deadline
 
     @staticmethod

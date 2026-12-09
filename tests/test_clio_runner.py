@@ -51,6 +51,24 @@ def test_runs_each_queued_request():
     assert sorted(recorder.runs) == ["a", "b", "c"]
 
 
+def test_the_submit_options_reach_the_run():
+    seen = []
+
+    async def run(request, **options):
+        seen.append((request.requestId, options))
+
+    async def scenario():
+        runner = ClioRunner(run, max_size=5, concurrency=1)
+        runner.start()
+        runner.submit(make_request("a"))
+        runner.submit(make_request("b"), announce_running=False)
+        await runner.join()
+        await runner.stop()
+
+    asyncio.run(scenario())
+    assert seen == [("a", {}), ("b", {"announce_running": False})]
+
+
 def test_the_same_request_id_runs_once_while_it_waits_or_runs():
     recorder = Recorder()
 

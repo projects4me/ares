@@ -3,9 +3,12 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from pydantic import ValidationError
+
 from app.dependencies import get_clio_runner
 from app.factories.clio_factory import ClioFactory
 from app.main import app
+from app.schemas.clio import ClioRequest
 from app.services.clio_runner import Submitted
 
 BODY = {"requestId": "req-1", "docId": "doc-1", "projectId": "proj-1", "kind": "ask",
@@ -196,6 +199,19 @@ def test_block_ids_on_review_are_422(clio, runner):
 def test_empty_or_null_block_ids_on_review_are_accepted(clio, runner, block_ids):
     response = clio.post("/clio/requests", json={**BODY, "kind": "review", "blockIds": block_ids})
     assert response.status_code == 202
+
+
+def test_block_hashes_are_422_from_gaia(clio, runner):
+    response = clio.post("/clio/requests", json={**BODY, "blockHashes": {"aaaaaaaaaaaa": "h"}})
+    assert response.status_code == 422
+
+
+def test_block_hashes_are_only_accepted_on_a_proactive_request():
+    base = dict(requestId="r", docId="d", projectId="p", agentId="a", actedFor="u", blockIds=["aaaaaaaaaaaa"],
+                blockHashes={"aaaaaaaaaaaa": "h"})
+    assert ClioRequest(kind="proactive", **base).blockHashes == {"aaaaaaaaaaaa": "h"}
+    with pytest.raises(ValidationError):
+        ClioRequest(kind="ask", prompt="x", **base)
 
 
 def test_the_request_repr_shows_only_the_block_count(clio, runner):
