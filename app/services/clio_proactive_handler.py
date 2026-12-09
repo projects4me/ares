@@ -13,6 +13,8 @@ proactive starter queued, on the row Clio created for it.
    open until the person decides it or it is due: at expiry the handler returns, the pipeline sends `stop` and the
    collab server records the suggestion as expired. A rejection (while streaming or after) is recorded as a
    rejected section, so the gate does not bring it back.
+5. Every outcome (accepted, edited, rejected, expired) goes to Mnemosyne's learn (clio_outcomes); the run is never
+   affected by it.
 
 The gate's and the writer's usage go to the run's meter, which the pipeline reports on the row (aa-5317). Notes are
 not ledger entries: they are never decided, so they could not free a slot. Doc text, prompts and suggestions are
@@ -37,6 +39,7 @@ from app.schemas.collab_intents import Quote, SuggestionDecided
 from app.schemas.knowledge import ValidateResult, Violation
 from app.services.clio_conflict_notes import ClioConflictNotes, ConflictNote
 from app.services.clio_gate import ClioGate
+from app.services.clio_outcomes import ClioOutcomes
 from app.services.clio_ports import DocTitleSource
 from app.services.clio_proactive_ledger import ProactiveLedger
 from app.services.clio_proactive_writer import ProactiveWriter, Written
@@ -67,10 +70,14 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+OUTCOME_TIMEOUT_SECONDS = 10.0  # settling plus the learn call; a slow Mnemosyne must not hold the run
+
+
 class ClioProactiveHandler:
     def __init__(self, gate: ClioGate, writer: ProactiveWriter, ledger: ProactiveLedger, titles: DocTitleSource,
                  conflicts: Optional[ClioConflictNotes] = None, knowledge: Optional[KnowledgeSource] = None,
-                 limits: Optional[ProactiveLimits] = None, clock: Callable[[], datetime] = _utc_now):
+                 limits: Optional[ProactiveLimits] = None, clock: Callable[[], datetime] = _utc_now,
+                 outcomes: Optional[ClioOutcomes] = None):
         """clock must be the ledger's, so the wait for a decision ends at the ledger's deadline."""
         self._gate = gate
         self._writer = writer
@@ -80,6 +87,7 @@ class ClioProactiveHandler:
         self._knowledge = knowledge
         self._limits = limits or ProactiveLimits.from_env()
         self._clock = clock
+        self._outcomes = outcomes
 
     async def handle(self, work: ClioWork) -> None:
         request = work.request
@@ -116,6 +124,12 @@ class ClioProactiveHandler:
             self._ledger.decide(doc_id, written.suggestion_id)
         if state == REJECTED:
             self._ledger.reject_title(doc_id, answer.title, answer.target_block_id)
+        if self._outcomes is not None:
+            try:
+                await asyncio.wait_for(self._outcomes.report(work, written.suggestion_id, written, state),
+                                       OUTCOME_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                logger.warning("Clio request %s: reporting the outcome timed out", request.requestId)
         logger.info("Clio request %s: the proactive suggestion was %s", request.requestId, state or "expired")
 
     async def _suggest(self, work: ClioWork, targets: Sequence[FeedBlock]) -> Tuple[Optional[Written],

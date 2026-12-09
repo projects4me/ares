@@ -30,6 +30,7 @@ from app.services.clio_evidence_counter import CountingEvidenceSink
 from app.services.clio_gate import ClioGate
 from app.services.clio_grounding import ClioGrounding, GroundingLimits
 from app.services.clio_ports import ClioHandler, ClioPipeline
+from app.services.clio_outcomes import ClioOutcomes
 from app.services.clio_proactive_handler import ClioProactiveHandler
 from app.services.clio_proactive_ledger import ProactiveLedger
 from app.services.clio_proactive_writer import ProactiveWriter
@@ -89,7 +90,8 @@ def _default_handlers(docassist: GaiaDocassistClient, mnemosyne: MnemosyneClient
         return {}
     grounding = ClioGrounding(mnemosyne, adapter, CountingEvidenceSink(), GroundingLimits.from_env())
     proactive = ClioProactiveHandler(ClioGate(adapter), ProactiveWriter(adapter, grounding), ledger, docassist,
-                                     conflicts=ClioConflictNotes(mnemosyne), knowledge=mnemosyne)
+                                     conflicts=ClioConflictNotes(mnemosyne), knowledge=mnemosyne,
+                                     outcomes=ClioOutcomes(mnemosyne))
     return {"ask": ClioAskHandler(adapter, docassist, grounding=grounding),
             "review": ClioReviewHandler(adapter, docassist, grounding=grounding),
             KIND_PROACTIVE: proactive}

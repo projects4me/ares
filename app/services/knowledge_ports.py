@@ -9,7 +9,7 @@ comes back as Unavailable.
 
 from typing import Optional, Protocol
 
-from app.schemas.knowledge import FactsAnswer, ValidateAnswer
+from app.schemas.knowledge import FactsAnswer, LearnAnswer, ValidateAnswer
 
 
 class KnowledgeSource(Protocol):
@@ -20,3 +20,8 @@ class KnowledgeSource(Protocol):
     async def validate(self, draft: str, acted_for: str, agent_id: str, subject: Optional[str] = None,
                        repository: Optional[str] = None) -> ValidateAnswer:
         """POST /validate as the agent, for the person it acts for."""
+
+
+class OutcomeSink(Protocol):
+    async def learn(self, payload: dict, agent_id: str) -> LearnAnswer:
+        """POST /learn as the agent: the outcome of one suggestion. Never raises."""

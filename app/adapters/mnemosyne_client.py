@@ -4,6 +4,7 @@ Mnemosyne gateway for Clio (Clio D-005; contract: mnemosyne/docs/contract.md):
 - facts(subject, acted_for, agent_id, repository=None): GET /facts
 - conflicts(subject, acted_for, agent_id, repository=None): GET /conflicts
 - validate(draft, acted_for, agent_id, subject=None, repository=None): POST /validate
+- learn(payload, agent_id): POST /learn (the outcome of a suggestion, Clio D-006; 202 stored or duplicate)
 
 The bearer is the agent's delegated token (a token source, adapters.gaia_docassist
 GaiaDocassistClient.agent_token). `actedFor` (the person the agent acts for) goes on every call.
@@ -26,7 +27,7 @@ import httpx
 from app.schemas.knowledge import (
     ClaimSource, Conflict, ConflictSide, ConflictsAnswer, ConflictsResult,
     Convention, Evidence, Exception_, Fact, FactsAnswer, FactsResult, IndexEntry, Position, Unavailable,
-    ValidateAnswer, ValidateResult, Violation,
+    LearnAnswer, LearnStored, ValidateAnswer, ValidateResult, Violation,
 )
 
 logger = logging.getLogger(__name__)
@@ -105,7 +106,16 @@ class MnemosyneClient:
         except (KeyError, TypeError, ValueError, AttributeError):
             return self._unavailable("bad_answer")
 
-    async def _call(self, method: str, path: str, agent_id: str, **kwargs):
+    async def learn(self, payload: dict, agent_id: str) -> LearnAnswer:
+        """Sends one suggestion outcome. 409, other 4xx, 503 and the rest come back as Unavailable(http_<status>);
+        the payload (suggested and kept text) is never logged."""
+        body = await self._call("POST", "/learn", agent_id, ok_status=202, json=payload)
+        if isinstance(body, Unavailable):
+            return body
+        duplicate = body.get("duplicate") is True if isinstance(body, dict) else False
+        return LearnStored(duplicate=duplicate)
+
+    async def _call(self, method: str, path: str, agent_id: str, ok_status: int = 200, **kwargs):
         if not self._base_url:
             if not self._warned:
                 self._warned = True
@@ -128,7 +138,7 @@ class MnemosyneClient:
         except Exception:
             return self._unavailable("network")
         status = response.status_code
-        if status != 200:
+        if status != ok_status:
             return self._unavailable(f"http_{status}")
         try:
             body = response.json()
