@@ -58,6 +58,32 @@ draft that breaks a field-role convention, and its rewrite), `MNEMOSYNE_IT_NO_RE
 repository). The stale test skips unless the index reports stale. No live model is called (the rewrite is a fake),
 and tokens never appear in assertions (don't run with `-l`, and don't share failure output from a real index).
 
+### Proactive integration tests (Clio)
+
+Opt-in, like the tests above: each file is skipped without its env, so the default run and CI never call a service.
+
+- `tests/test_clio_proactive_mnemosyne_integration.py` (same `MNEMOSYNE_IT_URL`, `MNEMOSYNE_IT_TOKEN`,
+  `MNEMOSYNE_IT_ACTED_FOR`): learn takes proactive `accepted`, `edited` and `expired` outcomes. The conflict test also
+  needs `MNEMOSYNE_IT_CONFLICT_SUBJECT` (a subject with a doc-vs-fact conflict) and `MNEMOSYNE_IT_CONFLICT_DOC_ID` (the
+  doc whose claim is one side), and checks the conflict becomes a note on the block that says it.
+- `tests/test_clio_proactive_gaia_integration.py`: needs `GAIA_URL`, `GAIA_CLIENT_ID`, `GAIA_CLIENT_SECRET` (the ares
+  service client) and `GAIA_IT_DOC_ID` (a `mine` doc), `GAIA_IT_PROJECT_ID`, `GAIA_IT_AGENT_ID` (the project's AI
+  agent), `GAIA_IT_PERSON_ID`. It reads the proactive config and creates a proactive row (closed failed at once).
+  `GAIA_IT_OVER_BUDGET_DOC_ID` (a doc whose daily budget is spent) adds the `429 doc_budget` refusal test.
+- `tests/test_clio_proactive_collab_simulation.py`: ana types in a `mine` doc and pauses; Clio's proactive run (fake
+  models) makes one suggestion owned by her, another writer cannot accept it, an undecided one expires, and an asked
+  run is unchanged. Run it like the collab simulation tests (`COLLAB_SIM_DIR`); it also skips until the Hermes
+  harness supports the scenario field `aiMode`.
+
+These write to the services they target: the Mnemosyne tests add `learn` records (a per-run project and doc
+`clio-it-*` id) that are not cleaned up, so point `MNEMOSYNE_IT_URL` at a disposable index; the Gaia row test creates
+one proactive Docassist row and closes it as failed.
+
+```
+python -m pytest tests/test_clio_proactive_mnemosyne_integration.py tests/test_clio_proactive_gaia_integration.py \
+  tests/test_clio_proactive_collab_simulation.py -rs
+```
+
 ### Collab simulation tests (Clio)
 
 `tests/test_clio_collab_simulation.py` runs Clio's Ask and Review for real against the collab server as the
