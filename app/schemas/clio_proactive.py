@@ -84,3 +84,31 @@ class ProactiveStarted:
 class ProactiveNotStarted:
     reason: str
     detail: str = field(default="")
+
+
+@dataclass(frozen=True)
+class GaiaProactiveConfig:
+    """What Gaia holds for a proactive run, as read: the project's Projectai (`enabled`, `agent_id`, `provider`),
+    the acting agent's `modelConfig` and the doc's three nullable limits (None means the default). Unvalidated
+    beyond its types; clio_proactive_config applies the defaults."""
+
+    enabled: bool
+    agent_id: Optional[str]
+    provider: Optional[str]
+    model_config: Optional[Dict[str, Any]]
+    open_per_person: Optional[int]
+    expiry_minutes: Optional[int]
+    daily_budget_usd: Optional[float]
+
+
+@dataclass(frozen=True)
+class ProactiveDocConfig:
+    """What a proactive run on a doc needs. The daily budget is Gaia's to enforce (`doc_budget`), so it is only
+    carried here, never defaulted."""
+
+    agent_id: str
+    provider: Optional[str]
+    model_config: Optional[Dict[str, Any]]
+    open_per_person: int
+    expiry_minutes: int
+    daily_budget_usd: Optional[float] = None

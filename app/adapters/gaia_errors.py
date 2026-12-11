@@ -31,3 +31,7 @@ class GaiaUnavailable(GaiaError):
 
 class GaiaRequestRejected(GaiaError):
     """Gaia refused the request itself (4xx other than 401/403/404/409), e.g. a malformed embedding (400)."""
+
+
+class InvalidRecordId(GaiaError):
+    """A doc or project id that is not a Gaia record id; nothing was sent."""
