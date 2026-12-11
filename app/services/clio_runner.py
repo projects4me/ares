@@ -98,6 +98,10 @@ class ClioRunner:
         self._known.add(request.requestId)
         return Submitted.QUEUED
 
+    def is_active(self, request_id: str) -> bool:
+        """Whether the request is waiting or running."""
+        return request_id in self._known
+
     async def join(self) -> None:
         """Wait until every queued request has run."""
         await self._queue.join()

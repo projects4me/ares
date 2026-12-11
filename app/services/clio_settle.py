@@ -54,3 +54,8 @@ class ChangeSettler:
             self._latest.pop(key, None)
             self._seen.pop(key, None)
         return settled
+
+    def forget(self, doc_id: str, person: str) -> None:
+        """Drops the person's waiting changes on the doc (its observe session ended)."""
+        self._latest.pop((doc_id, person), None)
+        self._seen.pop((doc_id, person), None)
