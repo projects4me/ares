@@ -18,6 +18,10 @@ The application includes five router modules:
 - embeddings: Turns texts into search vectors with the in-process embedding model
 - clio: Queues the Docs AI requests Gaia accepted for Clio
 
+Telemetry (app.telemetry): logs are JSON lines with the request's correlation id, each request
+continues the caller's traceparent, and HTTP request metrics go out over OTLP when
+OTEL_EXPORTER_OTLP_ENDPOINT is set.
+
 The lifespan also runs semantic search indexing (app.services.search_sync) and the Clio
 request runner (app.services.clio_runner) with its proactive trigger (app.services.clio_proactive_trigger)
 when they are configured.
@@ -40,8 +44,16 @@ from app.routers import clio, docs, embeddings, health, planissue
 from app.services.ai_call import AIProviderError
 from app.services.clio_proactive_ledger import ProactiveLedger
 from app.services.embedding_service import EmbeddingUnavailableError
+from app.telemetry import json_logging, metrics
+from app.telemetry.http_metrics_middleware import HttpMetricsMiddleware
+from app.telemetry.trace_middleware import TraceContextMiddleware
+from app.telemetry.unhandled_error_middleware import UnhandledErrorMiddleware
 
+# LOG_LEVEL sets the root log level; "debug" also starts debugpy (below)
+log_level = os.getenv("LOG_LEVEL", "info").lower()
+json_logging.install(log_level)
 logger = logging.getLogger(__name__)
+telemetry = metrics.create_from_env()
 
 
 @asynccontextmanager
@@ -82,6 +94,8 @@ async def lifespan(app: FastAPI):
         finally:
             if load and not load.done():
                 load.cancel()
+            if telemetry:
+                telemetry.shutdown()
 
 
 # Create FastAPI instance
@@ -93,7 +107,6 @@ app = FastAPI(
 )
 
 # Conditionally enable debugging based on LOG_LEVEL
-log_level = os.getenv("LOG_LEVEL", "info").lower()
 if log_level == "debug":
     import debugpy
     # listen for debugpy
@@ -106,6 +119,13 @@ app.include_router(planissue.router)
 app.include_router(docs.router)
 app.include_router(embeddings.router)
 app.include_router(clio.router)
+
+# The last middleware added runs first: the trace is set before the metrics middleware runs, and
+# an unhandled error is answered inside both.
+app.add_middleware(UnhandledErrorMiddleware)
+if telemetry:
+    app.add_middleware(HttpMetricsMiddleware, metrics=telemetry.http_server)
+app.add_middleware(TraceContextMiddleware)
 
 
 @app.exception_handler(AIProviderError)

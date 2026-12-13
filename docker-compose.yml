@@ -22,6 +22,8 @@ services:
       - GAIA_TIMEOUT_SECONDS=${GAIA_TIMEOUT_SECONDS:-10}
       - HERMES_URL=${HERMES_URL}
       - SEARCH_RECONCILE_INTERVAL=${SEARCH_RECONCILE_INTERVAL:-3600}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      - OTEL_METRIC_EXPORT_INTERVAL=${OTEL_METRIC_EXPORT_INTERVAL:-}
     volumes:
       - ./app:/code/app
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]  # Enable hot reload
