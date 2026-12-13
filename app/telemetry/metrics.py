@@ -10,11 +10,14 @@ HTTP server metrics use the names of Gaia's derived metrics, so one dashboard co
   p4m_http_server_requests                  counter    (the metrics store adds _total)
   p4m_http_server_request_duration_seconds  histogram  in seconds
 each with the attributes route (the route template), method and status.
+Model-call metrics are in app.telemetry.genai.
 """
 
 import logging
 import os
 from typing import Optional, Protocol
+
+from app.telemetry import genai
 
 logger = logging.getLogger(__name__)
 
@@ -84,4 +87,6 @@ def create_from_env() -> Optional[Telemetry]:
         logger.exception("Could not start the metrics exporter; metrics are off")
         return None
     logger.info("Exporting metrics over OTLP/HTTP")
-    return Telemetry(provider, HttpServerMetrics(provider.get_meter(METER_NAME)))
+    meter = provider.get_meter(METER_NAME)
+    genai.install(genai.GenAIMetrics(meter))
+    return Telemetry(provider, HttpServerMetrics(meter))

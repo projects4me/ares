@@ -1,7 +1,9 @@
 import anthropic
 import os
+import time
 from typing import Dict, Any, AsyncIterator, Union
 from .base_ai_adapter import BaseAIAdapter, StreamResult
+from app.telemetry import genai
 
 
 DEFAULT_MAX_TOKENS = 10000
@@ -107,16 +109,31 @@ class AnthropicAdapter(BaseAIAdapter):
         Provider errors propagate. Leaving the iterator early (cancel or aclose)
         exits the stream context, which closes the provider stream.
         """
-        async with self.client.messages.stream(**self._request(messages, kwargs)) as stream:
-            async for delta in stream.text_stream:
-                yield delta
-            final = await stream.get_final_message()
+        request = self._request(messages, kwargs)
+        started = time.perf_counter()
+        try:
+            async with self.client.messages.stream(**request) as stream:
+                async for delta in stream.text_stream:
+                    yield delta
+                final = await stream.get_final_message()
+        except Exception:
+            # A provider error is an error point; an early exit (GeneratorExit, cancel) is not one.
+            self._record(request["model"], started, False, None, None)
+            raise
         usage = getattr(final, "usage", None)
+        input_tokens = getattr(usage, "input_tokens", None)
+        output_tokens = getattr(usage, "output_tokens", None)
+        self._record(request["model"], started, True, input_tokens, output_tokens)
         yield StreamResult(
-            input_tokens=getattr(usage, "input_tokens", None),
-            output_tokens=getattr(usage, "output_tokens", None),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             stop_reason=getattr(final, "stop_reason", None),
         )
+
+    def _record(self, model, started, success, input_tokens, output_tokens) -> None:
+        """Report one model call to the GenAI metrics; the only recording point of this transport."""
+        genai.record(self.get_provider_name(), model, time.perf_counter() - started, success,
+                     input_tokens, output_tokens)
 
     async def chat(self, message: str, **kwargs) -> Dict[str, Any]:
         """
@@ -150,7 +167,15 @@ class AnthropicAdapter(BaseAIAdapter):
             request = self._request(message, kwargs)
             model = request["model"]
 
-            response = await self.client.messages.create(**request)
+            started = time.perf_counter()
+            try:
+                response = await self.client.messages.create(**request)
+            except Exception:
+                self._record(model, started, False, None, None)
+                raise
+            usage = getattr(response, "usage", None)
+            self._record(model, started, True, getattr(usage, "input_tokens", None),
+                         getattr(usage, "output_tokens", None))
 
             return {
                 "success": True,
