@@ -18,6 +18,7 @@ from typing import Dict, Optional
 import httpx
 
 from app.adapters.gaia_errors import GaiaAuthError, GaiaConfigError, GaiaUnavailable
+from app.telemetry import trace_context
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,8 @@ class GaiaAuth:
             raise GaiaConfigError("GAIA_URL, GAIA_CLIENT_ID and GAIA_CLIENT_SECRET must be set to sign in to Gaia")
         form = {**self._grant_params, "client_id": self._client_id, "client_secret": self._client_secret}
         try:
-            response = await self._http.post(self._base_url + TOKEN_PATH, data=form)
+            response = await self._http.post(self._base_url + TOKEN_PATH, data=form,
+                                             headers=trace_context.outbound_headers())
         except httpx.HTTPError as e:
             raise GaiaUnavailable(f"Gaia sign-in failed: {type(e).__name__}") from None
         if response.status_code >= 500 or response.status_code == 429:

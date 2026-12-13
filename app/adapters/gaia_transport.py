@@ -5,6 +5,7 @@ failed reply onto the errors in gaia_errors.
 
 Whose token goes out is the GaiaAuth it is given: the ares service client's, or an
 agent's delegated token (GaiaAuth.for_agent). Tokens never appear in an error.
+Each request carries a child traceparent of the current trace, when there is one.
 """
 
 import os
@@ -13,6 +14,7 @@ import httpx
 
 from app.adapters.gaia_auth import GaiaAuth
 from app.adapters.gaia_errors import GaiaAuthError, GaiaRequestRejected, GaiaUnavailable
+from app.telemetry import trace_context
 
 API_PREFIX = "/api/v1/"
 DEFAULT_TIMEOUT_SECONDS = 10.0
@@ -35,7 +37,8 @@ async def send(http: httpx.AsyncClient, auth: GaiaAuth, method: str, path: str, 
 
 
 async def _request(http: httpx.AsyncClient, method: str, url: str, token: str, **kwargs) -> httpx.Response:
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.api+json"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.api+json",
+               **trace_context.outbound_headers()}
     try:
         return await http.request(method, url, headers=headers, **kwargs)
     except httpx.HTTPError as e:

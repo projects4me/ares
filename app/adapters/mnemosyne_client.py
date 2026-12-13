@@ -29,6 +29,7 @@ from app.schemas.knowledge import (
     Convention, Evidence, Exception_, Fact, FactsAnswer, FactsResult, IndexEntry, Position, Unavailable,
     LearnAnswer, LearnStored, ValidateAnswer, ValidateResult, Violation,
 )
+from app.telemetry import trace_context
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,8 @@ class MnemosyneClient:
         try:
             # the httpx timeout is per phase; wait_for makes it a total deadline
             response = await asyncio.wait_for(self._http.request(method, self._base_url + path, headers={
-                "Authorization": f"Bearer {token}", "Accept": "application/json"}, **kwargs), self._timeout)
+                "Authorization": f"Bearer {token}", "Accept": "application/json",
+                **trace_context.outbound_headers()}, **kwargs), self._timeout)
         except (asyncio.TimeoutError, httpx.TimeoutException):
             return self._unavailable("timeout")
         except httpx.InvalidURL:
