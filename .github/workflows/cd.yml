@@ -60,9 +60,13 @@ jobs:
             # before the upgrade. The value goes through stdin, never a command line, and is never echoed. A failed create
             # leaves apply with no input, which fails the step (no pipefail: the login shell may be dash).
             : "${ANTHROPIC_API_KEY:?the ANTHROPIC_API_KEY secret is not available to this workflow}"
+            # The host runs k3s: kubectl is the k3s subcommand there (an interactive alias, not on this shell's PATH).
+            if command -v kubectl >/dev/null 2>&1; then KUBECTL=kubectl
+            elif command -v k3s >/dev/null 2>&1; then KUBECTL="k3s kubectl"
+            else echo "neither kubectl nor k3s found on the deploy host" >&2; exit 1; fi
             printf 'ANTHROPIC_API_KEY=%s\n' "$ANTHROPIC_API_KEY" \
-              | kubectl --kubeconfig ${{ secrets.KUBECONFIG_PATH }} create secret generic ares-cd-secrets \
+              | $KUBECTL --kubeconfig ${{ secrets.KUBECONFIG_PATH }} create secret generic ares-cd-secrets \
                   --from-env-file=/dev/stdin --dry-run=client -o yaml \
-              | kubectl --kubeconfig ${{ secrets.KUBECONFIG_PATH }} apply -f -
+              | $KUBECTL --kubeconfig ${{ secrets.KUBECONFIG_PATH }} apply -f -
             cd ${{ secrets.OVH_ARES_HELM_PATH }}
             helm --kubeconfig ${{ secrets.KUBECONFIG_PATH }} upgrade ares-${{ env.TARGET_BRANCH }} . -f values-${{ env.TARGET_BRANCH }}.yaml
