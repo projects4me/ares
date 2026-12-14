@@ -10,7 +10,13 @@ on:
 
 jobs:
   Build-and-Test:
+    # A PR closed without merging must not build or deploy its branch.
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    # GITHUB_TOKEN pushes the image to GHCR.
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout to Repository
@@ -21,29 +27,42 @@ jobs:
           echo "SOURCE_BRANCH=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
           echo "TARGET_BRANCH=${GITHUB_BASE_REF}" >> $GITHUB_ENV
 
-      - name: Login to Docker Hub
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           push: true
           tags: |
-            rananoman/ares:${{ env.SOURCE_BRANCH }}
-            rananoman/ares:${{ env.TARGET_BRANCH }}-latest
+            ghcr.io/projects4me/ares:${{ env.SOURCE_BRANCH }}
+            ghcr.io/projects4me/ares:${{ env.TARGET_BRANCH }}-latest
           context: .
           file: docker/${{ env.TARGET_BRANCH }}/Dockerfile
 
       - name: Deploy
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           host: ${{ secrets.OVH_HOST }}
           username: ${{ secrets.OVH_USERNAME }}
           key: ${{ secrets.OVH_KEY }}
           port: ${{ secrets.OVH_PORT }}
+          envs: ANTHROPIC_API_KEY
           script: |
+            set -e
+            # Deploy secrets live in GitHub; write them to the k8s Secret the chart reads (envFrom ares-cd-secrets)
+            # before the upgrade. The value goes through stdin, never a command line, and is never echoed. A failed create
+            # leaves apply with no input, which fails the step (no pipefail: the login shell may be dash).
+            : "${ANTHROPIC_API_KEY:?the ANTHROPIC_API_KEY secret is not available to this workflow}"
+            printf 'ANTHROPIC_API_KEY=%s\n' "$ANTHROPIC_API_KEY" \
+              | kubectl --kubeconfig ${{ secrets.KUBECONFIG_PATH }} create secret generic ares-cd-secrets \
+                  --from-env-file=/dev/stdin --dry-run=client -o yaml \
+              | kubectl --kubeconfig ${{ secrets.KUBECONFIG_PATH }} apply -f -
             cd ${{ secrets.OVH_ARES_HELM_PATH }}
             helm --kubeconfig ${{ secrets.KUBECONFIG_PATH }} upgrade ares-${{ env.TARGET_BRANCH }} . -f values-${{ env.TARGET_BRANCH }}.yaml
