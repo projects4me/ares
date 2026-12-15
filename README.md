@@ -92,7 +92,9 @@ typing while Clio works, a fake streaming model and a fake Docassist reporter. T
 `COLLAB_SIM_DIR` is set**, so the default run and Ares CI do not need Node or Hermes.
 
 1. In a Hermes checkout that has the harness (`collab/scripts/sim-serve.js`), install the collab server's
-   dependencies: `cd <hermes>/collab && npm install`.
+   dependencies: `cd <hermes>/collab && npm install`. Use a current Hermes `dev`: Clio speaks the Deltos schema version in
+   `app/schemas/collab_intents.py` (`SCHEMA_VERSION`, now 2), and the collab server refuses any other, so a harness on
+   an older deltos fails every scenario with `schema_version`.
 2. Run the tests with `COLLAB_SIM_DIR` set to that `collab` folder (needs `npm` on `PATH`):
 
    ```

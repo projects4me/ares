@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Union
 
 PROTOCOL_VERSION = 1
-SCHEMA_VERSION = 1
+# The Deltos editor schema Clio reads and writes; the collab server accepts only its own version (v2: diagram block).
+SCHEMA_VERSION = 2
 
 NOTE_SEVERITIES = ("info", "warning")
 STOP_REASONS = ("done", "cancelled", "failed")

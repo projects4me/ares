@@ -8,6 +8,10 @@ answers HTML limited to ALLOWED_TAGS_TEXT. Clio streams its answer, so
 written: a cut-off tag or entity at the end is dropped and unclosed elements are
 closed, so every prefix gives valid nodes.
 
+A diagram (Deltos schema v2: a `diagram` block holding its source text) is
+`<pre><code class="language-mermaid">`, the code block shape Deltos migrates to
+a diagram; any other `pre` is a code block.
+
 Never emitted: blockId attributes (the collab server assigns them), suggestion
 marks and proposed blocks. Tables, images and task lists are out of scope; their
 tags are unknown here and keep only their text.
@@ -18,6 +22,8 @@ from html import escape
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional
 
+from app.services.diagram_language import DEFAULT_DIAGRAM_LANGUAGE, diagram_class, diagram_language
+from app.services.diagram_source import diagram_source_for_tag
 from app.services.html_sanitizer import DROPPED_WITH_CONTENT, _safe_href
 
 Node = Dict[str, Any]
@@ -26,7 +32,8 @@ BLOCK_TAGS = {"p": "paragraph", "ul": "bulletList", "ol": "orderedList", "li": "
               "blockquote": "blockquote", "pre": "codeBlock",
               "h1": "heading", "h2": "heading", "h3": "heading"}
 MARK_TAGS = {"strong": "bold", "em": "italic", "u": "underline", "s": "strike", "code": "code", "a": "link"}
-TEXTBLOCKS = {"paragraph", "heading", "codeBlock"}
+CODE_BLOCKS = {"codeBlock", "diagram"}  # text kept as written, no marks
+TEXTBLOCKS = {"paragraph", "heading"} | CODE_BLOCKS
 LISTS = {"bulletList", "orderedList"}
 
 # Outer to inner, so the HTML of a node list is the same every time.
@@ -96,7 +103,7 @@ class _Builder(HTMLParser):
     @staticmethod
     def _trim_end(node: Node) -> None:
         content = node["content"]
-        if node["type"] == "codeBlock" or not content:
+        if node["type"] in CODE_BLOCKS or not content:
             return
         content[-1]["text"] = content[-1]["text"].rstrip()
         if not content[-1]["text"]:
@@ -124,15 +131,28 @@ class _Builder(HTMLParser):
         if tag in DROPPED_WITH_CONTENT:
             self.skip += 1
             return
+        if self._diagram_source(tag):
+            return
         if tag in BLOCK_TAGS:
             self._start_block(tag)
+        elif tag == "code" and self._top_type() == "codeBlock":
+            self._mark_diagram(dict(attrs).get("class"))
         elif tag in MARK_TAGS:
             self._start_mark(tag, dict(attrs))
 
     def handle_startendtag(self, tag, attrs):
+        if self._diagram_source(tag):
+            return
         if tag in BLOCK_TAGS:
             self._start_block(tag)
             self._end_block(tag)
+
+    def _diagram_source(self, tag: str) -> bool:
+        """Inside a diagram, keep a tag that is part of its source as text; True when it was."""
+        source = diagram_source_for_tag(tag) if self._top_type() == "diagram" else None
+        if source is not None:
+            self.handle_data(source)
+        return source is not None
 
     def _start_block(self, tag: str) -> None:
         kind = BLOCK_TAGS[tag]
@@ -144,6 +164,16 @@ class _Builder(HTMLParser):
             self._ensure_container()
         attrs = {"level": int(tag[1])} if kind == "heading" else None
         self._open(_block(kind, attrs))
+
+    def _mark_diagram(self, code_class: Optional[str]) -> None:
+        """Turn the open code block into a diagram when its code names a diagram language and only whitespace
+        (the layout between `<pre>` and `<code>`) came before it; that whitespace is dropped."""
+        language = diagram_language(code_class)
+        node = self.stack[-1]
+        if language and all(not child.get("text", "").strip() for child in node["content"]):
+            node["type"] = "diagram"
+            node["attrs"] = {"language": language}
+            node["content"] = []
 
     def _start_mark(self, tag: str, attrs: Dict[str, Optional[str]]) -> None:
         kind = MARK_TAGS[tag]
@@ -173,6 +203,8 @@ class _Builder(HTMLParser):
 
     def _end_block(self, tag: str) -> None:
         kind = BLOCK_TAGS[tag]
+        if kind == "codeBlock" and self._top_type() == "diagram":
+            kind = "diagram"  # a pre read as a diagram closes as one
         if not any(node["type"] == kind for node in self.stack):
             return
         while self.stack:
@@ -184,7 +216,7 @@ class _Builder(HTMLParser):
     def handle_data(self, data):
         if self.skip or not data:
             return
-        in_code = self._top_type() == "codeBlock"
+        in_code = self._top_type() in CODE_BLOCKS
         if not in_code:
             data = _SPACES.sub(" ", data)
             if not data.strip() and self._top_type() not in TEXTBLOCKS:
@@ -272,6 +304,10 @@ def node_to_html(node: Node) -> str:
         return "<blockquote>%s</blockquote>" % inner
     if kind == "codeBlock":
         return "<pre><code>%s</code></pre>" % escape(nodes_to_text([node]), quote=False)
+    if kind == "diagram":
+        language = (node.get("attrs") or {}).get("language", DEFAULT_DIAGRAM_LANGUAGE)
+        return '<pre><code class="%s">%s</code></pre>' % (diagram_class(language),
+                                                         escape(nodes_to_text([node]), quote=False))
     return inner
 
 
