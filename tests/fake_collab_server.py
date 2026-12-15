@@ -20,7 +20,7 @@ BLOCK_A = {"blockId": "aaaaaaaaaaaa", "hash": "h-a1", "type": "paragraph", "text
            "node": {"type": "paragraph", "content": [{"type": "text", "text": "Contacts are"}]}, "parentId": None}
 BLOCK_B = {"blockId": "bbbbbbbbbbbb", "hash": "h-b1", "type": "heading", "text": "Fields",
            "node": {"type": "heading", "attrs": {"level": 2}}, "parentId": None}
-SNAPSHOT = {"type": "snapshot", "seq": 0, "schemaVersion": 1, "blocks": [BLOCK_A, BLOCK_B],
+SNAPSHOT = {"type": "snapshot", "seq": 0, "schemaVersion": 2, "blocks": [BLOCK_A, BLOCK_B],
             "suggestions": [], "notes": []}
 
 

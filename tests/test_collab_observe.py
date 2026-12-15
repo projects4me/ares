@@ -24,7 +24,7 @@ def block(block_id, text, authors=(), **fields):
             "node": {"type": "paragraph"}, "parentId": None, "authors": list(authors), **fields}
 
 
-SNAPSHOT = {"type": "snapshot", "seq": 0, "schemaVersion": 1,
+SNAPSHOT = {"type": "snapshot", "seq": 0, "schemaVersion": 2,
             "blocks": [block("b1", "Alpha one", ["ana"]), block("b2", "Beta two", ["ana", "bo"]),
                        block("b3", "Gamma three")],
             "suggestions": [{"id": "s_1", "kind": "insert", "blockIds": ["b3"], "source": "agent"}], "notes": []}
@@ -168,7 +168,7 @@ def test_observe_says_hello_without_a_request_and_hands_on_the_snapshot_and_auth
             finally:
                 await intents.aclose()
             hello = server.peers[0].received[0]
-        assert hello == {"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "observe": True,
+        assert hello == {"type": "hello", "protocolVersion": 1, "schemaVersion": 2, "observe": True,
                          "docId": "doc-1", "token": TOKEN}
         assert "requestId" not in hello
         assert isinstance(events[0], ObservedSnapshot) and len(events[0].blocks) == 3

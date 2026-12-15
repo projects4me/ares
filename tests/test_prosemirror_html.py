@@ -43,6 +43,8 @@ CASES = [
     ("<ul><li><p>a</p></li><li><p>b</p></li></ul>", [{"type": "bulletList", "content": [
         {"type": "listItem", "content": [p(t("a"))]}, {"type": "listItem", "content": [p(t("b"))]}]}]),
     ("<ol><li><p>a</p></li></ol>", [{"type": "orderedList", "content": [{"type": "listItem", "content": [p(t("a"))]}]}]),
+    ('<pre><code class="language-mermaid">graph TD\n  A --&gt; B</code></pre>',
+     [{"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("graph TD\n  A --> B")]}]),
     ("<p>a <strong>b <em>c</em></strong></p>", [p(t("a "), t("b ", "bold"), t("c", "bold", "italic"))]),
 ]
 
@@ -130,7 +132,7 @@ def test_every_name_is_in_the_deltos_fixture():
 
 GROWING = ('<h2>Title</h2><p>Some <strong>bold &amp; <em>big</em></strong> and <a href="https://x.io/p?a=1&b=2">a link</a>'
            "</p><ul><li>one<ul><li>deep</li></ul></li><li>two</li></ul><blockquote><p>q</p></blockquote>"
-           "<pre><code>x = 1</code></pre>")
+           "<pre><code>x = 1</code></pre><pre><code class=\"language-mermaid\">graph TD\n  A --&gt; B</code></pre>")
 
 
 def _valid(nodes):
@@ -145,7 +147,9 @@ def _valid(nodes):
             assert kids and kids[0]["type"] == "paragraph"
         elif node["type"] == "blockquote":
             assert kids
-        elif node["type"] in ("paragraph", "heading", "codeBlock"):
+        elif node["type"] in ("paragraph", "heading", "codeBlock", "diagram"):
+            if node["type"] == "diagram":
+                assert node["attrs"] == {"language": "mermaid"}
             assert kids is None or all(k["type"] == "text" for k in kids)
         if kids:
             _valid(kids)
@@ -185,3 +189,73 @@ def test_nodes_to_text():
     nodes = html_to_nodes("<h1>T</h1><p>a <strong>b</strong></p><ol><li>x</li><li>y</li></ol><pre>c\nd</pre>")
     assert nodes_to_text(nodes) == "T\na b\n1. x\n2. y\nc\nd"
     assert nodes_to_text([]) == ""
+
+
+def test_a_code_block_of_another_language_stays_code():
+    assert html_to_nodes('<pre><code class="language-python">x = 1</code></pre>') == [
+        {"type": "codeBlock", "content": [t("x = 1")]}]
+
+
+def test_a_diagram_language_is_read_ignoring_case_and_spaces():
+    assert html_to_nodes('<pre><code class=" Language-Mermaid ">graph</code></pre>') == [
+        {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("graph")]}]
+
+
+def test_whitespace_between_pre_and_code_still_makes_a_diagram():
+    assert html_to_nodes('<pre>\n  <code class="language-mermaid">graph TD</code></pre>') == [
+        {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("graph TD")]}]
+
+
+def test_text_before_the_code_keeps_a_code_block():
+    assert html_to_nodes('<pre>x<code class="language-mermaid">graph</code></pre>') == [
+        {"type": "codeBlock", "content": [t("xgraph")]}]
+
+
+def test_a_diagram_class_among_other_tokens_makes_a_diagram():
+    assert html_to_nodes('<pre><code class="hljs language-mermaid">graph</code></pre>') == [
+        {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("graph")]}]
+
+
+def test_escaped_and_unescaped_br_stay_in_the_diagram_source():
+    html = '<pre><code class="language-mermaid">A[x&lt;br/&gt;y] --&gt; B[p<br/>q]</code></pre>'
+    nodes = html_to_nodes(html)
+    assert nodes == [{"type": "diagram", "attrs": {"language": "mermaid"},
+                      "content": [t("A[x<br/>y] --> B[p<br/>q]")]}]
+    assert html_to_nodes(nodes_to_html(nodes)) == nodes
+
+
+def test_a_br_in_an_ordinary_code_block_is_still_dropped():
+    assert html_to_nodes("<pre><code>a<br>b</code></pre>") == [{"type": "codeBlock", "content": [t("ab")]}]
+
+
+def test_a_diagram_in_a_list_item_closes_before_the_next_text():
+    html = '<ul><li><p>a</p><pre><code class="language-mermaid">g</code></pre>after</li></ul>'
+    item = html_to_nodes(html)[0]["content"][0]
+    assert item["content"] == [p(t("a")), {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("g")]},
+                               p(t("after"))]
+
+
+def test_a_cut_off_diagram_class_gives_no_text():
+    assert html_to_nodes('<pre><code class="language-mermaid', partial=True) == [{"type": "codeBlock"}]
+    assert html_to_nodes('<pre><code class="language-mermaid">gr', partial=True) == [
+        {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("gr")]}]
+
+
+def test_an_empty_diagram_keeps_its_language():
+    assert html_to_nodes('<pre><code class="language-mermaid"></code></pre>') == [
+        {"type": "diagram", "attrs": {"language": "mermaid"}}]
+
+
+def test_a_diagram_without_a_language_is_mermaid():
+    nodes = [{"type": "diagram", "content": [t("graph TD")]}]
+    assert nodes_to_html(nodes) == '<pre><code class="language-mermaid">graph TD</code></pre>'
+
+
+def test_a_diagram_keeps_its_source_in_plain_text():
+    nodes = [p(t("See")), {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("graph TD\n  A --> B")]}]
+    assert nodes_to_text(nodes) == "See\ngraph TD\n  A --> B"
+
+
+def test_a_nested_code_stays_inside_the_diagram():
+    assert html_to_nodes('<pre><code class="language-mermaid">a<code>b</code>c<br>d</code></pre>') == [
+        {"type": "diagram", "attrs": {"language": "mermaid"}, "content": [t("abc<br/>d")]}]

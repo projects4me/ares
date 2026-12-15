@@ -58,7 +58,7 @@ def test_hello_sends_the_agent_token_and_ids_without_origin_and_reads_ready_and_
         peer = server.peers[0]
         assert server.paths == ["/intents"]
         assert "Origin" not in peer.headers
-        assert peer.received[0] == {"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "docId": "doc-1",
+        assert peer.received[0] == {"type": "hello", "protocolVersion": 1, "schemaVersion": 2, "docId": "doc-1",
                                     "requestId": "req-1", "token": TOKEN}
         assert session.ready.session_id == "sess-1" and session.ready.acted_for == "user-7"
         assert session.ready.checkpoint_version_id == "ver-3"
